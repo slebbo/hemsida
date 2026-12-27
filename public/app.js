@@ -1,4 +1,6 @@
 import * as THREE from '/vendor/three-0.188.min.js';
+// Samma ?v= som app.js har fått av servern, så att texterna inte fastnar i en cache.
+const { TEXTS, DEFAULT_LANG } = await import('/i18n.js' + new URL(import.meta.url).search);
 
 // ============================================================ RATTAR ATT VRIDA PÅ
 // Längder i km, vinklar i grader.
@@ -7,12 +9,12 @@ import * as THREE from '/vendor/three-0.188.min.js';
 // pitch: hur högt kameran sitter, 90 = rakt ovanifrån. lift: höjer punkten kameran tittar på.
 // Dra och scrolla på sidan för att prova. Värdena visas uppe till vänster.
 const CAMERAS = {
-  'bakåt':          { yaw: 180, pitch: 14, dist: 4,     lift: 0 },
-  'följ':           { yaw: 0,   pitch: 18, dist: 5,     lift: 0 },
-  'snett ovanifrån':{ yaw: 145, pitch: 38, dist: 40,    lift: 0 },
-  'fågel':          { yaw: 0,   pitch: 89, dist: 150,   lift: 0 },
-  'first-person':   { yaw: 0,   pitch: 2,  dist: 0.01,  lift: 0.25 },
-  'glob':           { yaw: 0,   pitch: 89, dist: 14000, lift: 0 },
+  'bakåt':          { text: 'cam.back', yaw: 180, pitch: 14, dist: 4,     lift: 0 },
+  'följ':           { text: 'cam.follow', yaw: 0,   pitch: 18, dist: 5,     lift: 0 },
+  'snett ovanifrån':{ text: 'cam.tilted', yaw: 145, pitch: 38, dist: 40,    lift: 0 },
+  'fågel':          { text: 'cam.bird', yaw: 0,   pitch: 89, dist: 150,   lift: 0 },
+  'first-person':   { text: 'cam.first', yaw: 0,   pitch: 2,  dist: 0.01,  lift: 0.25 },
+  'glob':           { text: 'cam.globe', yaw: 0,   pitch: 89, dist: 14000, lift: 0 },
 };
 const FOV = 60;
 
@@ -52,6 +54,28 @@ const $ = id => document.getElementById(id);
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const rad = Math.PI / 180;
 
+// ---------- språk
+let lang = DEFAULT_LANG;
+function tr(key, vars = {}) {
+  const text = TEXTS[lang][key] ?? TEXTS[DEFAULT_LANG][key] ?? key;
+  return text.replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+}
+function translate() {
+  document.documentElement.lang = lang;
+  for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = tr(el.dataset.i18n);
+  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+    el.title = tr(el.dataset.i18nTitle);
+    if (el.tagName === 'BUTTON') el.setAttribute('aria-label', el.title);
+  }
+  for (const b of document.querySelectorAll('.langs button')) b.setAttribute('aria-pressed', b.lang === lang);
+}
+function setLang(l) {
+  lang = l;
+  store.set('lang', l);
+  translate();
+  drawMine();
+}
+
 // Ikoner, 24x24. Kamerorna hittas på sitt namn i CAMERAS.
 const ICONS = {
   'bakåt': 'M9 14 4 9l5-5M4 9h10a5.5 5.5 0 0 1 0 11h-3',
@@ -68,6 +92,8 @@ const ICONS = {
   route: 'M8 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM20 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM8 19h7a3.500 3.500 0 0 0 0-7H9a3.500 3.500 0 0 1 0-7h7',
   reset: 'M4 4v5h5M4.500 9a8 8 0 1 1-.5 5',
   gps: 'M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM12 2v5M12 17v5M2 12h5M17 12h5',
+  info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 11v6M12 7.500v.01',
+  close: 'm6 6 12 12M18 6 6 18',
   up: 'm5 15 7-7 7 7', left: 'm15 5-7 7 7 7', right: 'm9 5 7 7-7 7',
 };
 function icon(name, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')) {
@@ -579,6 +605,7 @@ addEventListener('blur', letGo);
 
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if ($('info-dialog').open) return; // piltangenter och mellanslag scrollar texten
   if (e.key === 'Escape') return showMenu(null);
   if (e.target.type === 'range' && e.code.startsWith('Arrow')) return;
   if (KEYS[e.code]) { e.preventDefault(); press(KEYS[e.code], true); }
@@ -615,11 +642,26 @@ function showMenu(id) {
 for (const m in MENUS) $(m).onclick = () => { $(m).blur(); showMenu(openMenu === m ? null : m); };
 canvas.addEventListener('pointerdown', () => showMenu(null));
 
+const dialog = $('info-dialog');
+$('infoToggle').onclick = () => {
+  $('infoToggle').blur();
+  showMenu(null);
+  letGo();
+  dialog.showModal();
+  $('info-body').scrollTop = 0;
+  $('info-body').focus();
+};
+$('infoClose').onclick = () => dialog.close();
+dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); }); // klick utanför
+dialog.addEventListener('close', () => document.activeElement?.blur()); // så att mellanslag stiger igen
+
 const camButtons = {};
 Object.keys(CAMERAS).forEach((name, i) => {
   const b = camButtons[name] = document.createElement('button'), key = document.createElement('small');
   key.textContent = i + 1;
-  b.append(icon(name), name, key);
+  const label = document.createElement('span');
+  label.dataset.i18n = CAMERAS[name].text;
+  b.append(icon(name), label, key);
   b.onclick = () => { b.blur(); setCamera(name); };
   $('cams').append(b);
 });
@@ -641,7 +683,7 @@ $('gps').onclick = () => {
     // Avrundas till ~1 km innan den lämnar webbläsaren.
     p => post('/api/origin', { lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2) })
       .then(() => showMenu(null), () => {}),
-    () => { $('gps').lastElementChild.textContent = 'ingen gps'; });
+    () => { $('gps').lastElementChild.dataset.i18n = 'set.nogps'; translate(); });
 };
 
 function setCamera(name) {
@@ -725,7 +767,7 @@ function drawMine() {
     dot.className = 'dot';
     dot.style.background = `hsl(${m.hue} 90% 60%)`;
     km.textContent = `${fmt((me?.id === m.id ? me.th : m.th) * R)} km`;
-    b.append(dot, `gubbe ${m.id}`, km);
+    b.append(dot, tr('mine.name', { id: m.id }), km);
     b.setAttribute('aria-current', m.token === token);
     b.onclick = () => { b.blur(); ride(m.token); };
     return b;
@@ -742,7 +784,7 @@ function ride(next) {
 }
 
 // ============================================================ LOOP
-const fmt = (n, d = 0) => n.toLocaleString('sv-SE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (n, d = 0) => n.toLocaleString(tr('lang.locale'), { minimumFractionDigits: d, maximumFractionDigits: d });
 let last = performance.now();
 
 function loop(time) {
@@ -771,14 +813,28 @@ function loop(time) {
     let online = 0;
     for (const t of travellers.values()) if (t.on) online++;
     const c = views[cam];
-    $('alt').textContent = live ? `${fmt(me.alt)} m` : 'ansluter …';
+    $('alt').textContent = live ? `${fmt(me.alt)} m` : tr('stats.connecting');
     $('km').textContent = `${fmt(me.th * R, 1)} km`;
-    $('online').textContent = live ? `${online} online` : '–';
+    $('online').textContent = live ? tr('online', { n: fmt(online) }) : '–';
     if (openMenu === 'camToggle') $('camValues').textContent =
       `yaw ${fmt(((c.yaw % 360) + 360) % 360)}° pitch ${fmt(c.pitch)}° ${fmt(c.dist, c.dist < 10 ? 2 : 0)} km`;
     $('gps').hidden = !(live && navigator.geolocation && me.th < 0.02);
   }
 }
+
+for (const box of document.querySelectorAll('.langs')) {
+  box.setAttribute('role', 'group');
+  for (const l in TEXTS) {
+    const b = document.createElement('button');
+    b.lang = l;
+    b.textContent = TEXTS[l]['lang.name'];
+    b.onclick = () => setLang(l);
+    box.append(b);
+  }
+}
+if (TEXTS[store.get('lang')]) lang = store.get('lang');
+translate();
+$('alt').textContent = tr('stats.connecting');
 
 // Rita direkt från localStorage, servern tar över när den svarar.
 const saved = store.get('me');

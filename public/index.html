@@ -50,6 +50,25 @@
   .panel input { display: block; width: 100%; height: 24px; margin: 4px 0 0; accent-color: var(--me); }
   .dot { width: 12px; height: 12px; margin: 0 4px; border-radius: 50%; flex: none; }
 
+  .langs { display: flex; gap: 4px; padding: 4px; }
+  .langs button { width: auto; min-height: 36px; padding: 0 12px; border-radius: 9px; color: var(--dim); }
+  .langs button[aria-pressed=true] { color: #fff; background: #242424; }
+
+  dialog { width: min(560px, calc(100vw - 24px)); max-height: min(720px, calc(100dvh - 24px)); padding: 0;
+           border: 1px solid var(--line); border-radius: 18px; background: #0c0c0c; color: #ccc; overflow: hidden; }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: #000a; }
+  dialog header { display: flex; justify-content: space-between; align-items: center; padding: 8px; flex: none;
+                  border-bottom: 1px solid var(--line); }
+  #infoClose { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; }
+  #infoClose:hover { background: #1c1c1c; color: #fff; }
+  #info-body { overflow-y: auto; overscroll-behavior: contain; padding: 24px; font: 16px/1.55 system-ui, sans-serif; outline: none;
+               -webkit-user-select: text; user-select: text; }
+  #info-body h2 { margin: 0 0 12px; font-size: 24px; line-height: 1.2; color: #fff; text-wrap: balance; }
+  #info-body h3 { margin: 24px 0 4px; font-size: 16px; color: var(--me); }
+  #info-body p { margin: 0; }
+  #info-body .outro { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); color: #fff; }
+
   #lift { position: fixed; z-index: 1; bottom: calc(28px + env(safe-area-inset-bottom)); left: 0; right: 0;
           display: flex; justify-content: center; align-items: center; gap: 16px; pointer-events: none; }
   #lift button { pointer-events: auto; touch-action: none; width: 60px; height: 60px; display: grid; place-items: center;
@@ -61,36 +80,62 @@
 </head>
 <body>
 <div id="info">
-  <div title="Höjd över marken"><svg data-icon="height"></svg><span id="alt">ansluter …</span></div>
-  <div title="Åkt sträcka"><svg data-icon="route"></svg><span id="km">–</span></div>
-  <div title="Inne just nu"><svg data-icon="people"></svg><span id="online">–</span></div>
+  <div data-i18n-title="stats.alt"><svg data-icon="height"></svg><span id="alt"></span></div>
+  <div data-i18n-title="stats.km"><svg data-icon="route"></svg><span id="km">–</span></div>
+  <div data-i18n-title="stats.online"><svg data-icon="people"></svg><span id="online">–</span></div>
 </div>
 
 <div id="menus">
-  <button id="mineToggle" aria-controls="minePanel" aria-expanded="false" aria-label="Mina gubbar" title="Mina gubbar" hidden><svg data-icon="person"></svg></button>
-  <button id="camToggle" aria-controls="camPanel" aria-expanded="false" aria-label="Kamera" title="Kamera"><svg data-icon="camera"></svg></button>
-  <button id="setToggle" aria-controls="setPanel" aria-expanded="false" aria-label="Inställningar" title="Inställningar"><svg data-icon="sliders"></svg></button>
+  <button id="infoToggle" aria-haspopup="dialog" data-i18n-title="menu.info"><svg data-icon="info"></svg></button>
+  <button id="mineToggle" aria-controls="minePanel" aria-expanded="false" data-i18n-title="menu.mine" hidden><svg data-icon="person"></svg></button>
+  <button id="camToggle" aria-controls="camPanel" aria-expanded="false" data-i18n-title="menu.camera"><svg data-icon="camera"></svg></button>
+  <button id="setToggle" aria-controls="setPanel" aria-expanded="false" data-i18n-title="menu.settings"><svg data-icon="sliders"></svg></button>
 </div>
 
 <div class="panel" id="minePanel" hidden></div>
 <div class="panel" id="camPanel" hidden>
   <div id="cams"></div>
   <hr>
-  <button id="camReset"><svg data-icon="reset"></svg>återställ vinkeln<small>0</small></button>
+  <button id="camReset"><svg data-icon="reset"></svg><span data-i18n="cam.reset"></span><small>0</small></button>
   <p id="camValues"></p>
 </div>
 <div class="panel" id="setPanel" hidden>
-  <label>spårets bredd<input id="width" type="range" min="-2" max="2" step="0.05"></label>
-  <label>spårets tjocklek<input id="volume" type="range" min="0.05" max="2" step="0.05"></label>
-  <button id="gps" hidden><svg data-icon="gps"></svg><span>starta från gps</span></button>
+  <label><span data-i18n="set.width"></span><input id="width" type="range" min="-2" max="2" step="0.05"></label>
+  <label><span data-i18n="set.volume"></span><input id="volume" type="range" min="0.05" max="2" step="0.05"></label>
+  <button id="gps" hidden><svg data-icon="gps"></svg><span data-i18n="set.gps"></span></button>
   <hr>
+  <div class="langs"></div>
   <p><a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></p>
 </div>
 
+<dialog id="info-dialog" aria-labelledby="info-title">
+  <header>
+    <div class="langs"></div>
+    <button id="infoClose" data-i18n-title="info.close"><svg data-icon="close"></svg></button>
+  </header>
+  <div id="info-body" tabindex="0">
+  <h2 id="info-title" data-i18n="info.title"></h2>
+  <p data-i18n="info.intro"></p>
+  <h3 data-i18n="info.start.h"></h3>
+  <p data-i18n="info.start.p"></p>
+  <h3 data-i18n="info.move.h"></h3>
+  <p data-i18n="info.move.p"></p>
+  <h3 data-i18n="info.steer.h"></h3>
+  <p data-i18n="info.steer.p"></p>
+  <h3 data-i18n="info.watch.h"></h3>
+  <p data-i18n="info.watch.p"></p>
+  <h3 data-i18n="info.others.h"></h3>
+  <p data-i18n="info.others.p"></p>
+  <h3 data-i18n="info.many.h"></h3>
+  <p data-i18n="info.many.p"></p>
+  <p class="outro" data-i18n="info.outro"></p>
+  </div>
+</dialog>
+
 <div id="lift">
-  <button id="left" aria-label="Håll in för att svänga vänster" title="Håll in (eller ← / A)"><svg data-icon="left"></svg></button>
-  <button id="up" aria-label="Håll in för att stiga" title="Håll in (eller mellanslag)"><svg data-icon="up"></svg></button>
-  <button id="right" aria-label="Håll in för att svänga höger" title="Håll in (eller → / D)"><svg data-icon="right"></svg></button>
+  <button id="left" data-i18n-title="steer.left"><svg data-icon="left"></svg></button>
+  <button id="up" data-i18n-title="steer.up"><svg data-icon="up"></svg></button>
+  <button id="right" data-i18n-title="steer.right"><svg data-icon="right"></svg></button>
 </div>
 <script type="module" src="/app.js"></script>
 </body>

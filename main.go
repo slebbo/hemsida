@@ -91,13 +91,14 @@ func main() {
 func serveIndex(w http.ResponseWriter, files http.FileSystem) {
 	index, err := readFile(files, "/index.html")
 	app, err2 := readFile(files, "/app.js")
-	if err != nil || err2 != nil {
-		log.Println("index:", err, err2)
+	texts, err3 := readFile(files, "/i18n.js")
+	if err != nil || err2 != nil || err3 != nil {
+		log.Println("index:", err, err2, err3)
 		http.Error(w, "sidan saknas", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	link := fmt.Sprintf(`src="/app.js?v=%x"`, crc32.ChecksumIEEE(app))
+	link := fmt.Sprintf(`src="/app.js?v=%x"`, crc32.ChecksumIEEE(append(app, texts...)))
 	w.Write(bytes.Replace(index, []byte(`src="/app.js"`), []byte(link), 1))
 }
 

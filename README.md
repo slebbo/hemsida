@@ -27,6 +27,7 @@ location / {
 ## Var finns vad
 
 - `public/app.js` – allt i webbläsaren. Kameror, spårbredd och nät justeras överst i filen.
+- `public/i18n.js` – alla texter, svenska och engelska.
 - `hub.go` – resenärer, fysik och utskick (SSE).
 - `path.go` – svängar: var på globen man är.
 - `store.go` – MariaDB/MySQL. `geo.go` – IP till plats.
