@@ -1,291 +1,39 @@
 <!DOCTYPE html>
 <html lang="sv">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tjena, tjena — jag är från Västerås </title>
-    <style>
-        html,
-        body {
-            margin: 0;
-            padding: 0;
-            overflow: hidden;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-            background-color: #222;
-        }
-
-        #gradient {
-            width: 100vw;
-            height: 100vh;
-        }
-
-        #controls {
-            opacity: 0;
-        }
-
-        #output {
-            position: absolute;
-            font-family: monospace;
-            top: 50%;
-            left: 50%;
-            color: #fff;
-            font-size: 2vw;
-            z-index: 50;
-            text-align: center;
-        }
-    </style>
-
-
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>slebbo.se</title>
+<link rel="icon" href="data:,">
+<link rel="modulepreload" href="/vendor/three-0.188.min.js">
 <style>
-    .fixed-form {
-        position: fixed;
-        bottom: 1rem;
-        left: 50%;
-        transform: translateX(-50%);
-        width: 100%;
-        max-width: 500px;
-        padding: 10px;
-        box-sizing: border-box;
-    }
-
-    .form-container {
-        display: flex;
-        align-items: center;
-    }
-
-    .text-input {
-        flex: 1;
-        padding: 8px;
-        font-size: 16px;
-        border: 1px solid #ccc;
-        border-radius: 4px 0 0 4px;
-        outline: none;
-    }
-
-    .submit-button {
-        padding: 8px 16px;
-        font-size: 16px;
-        font-weight: bold;
-        color: white;
-        background-color: black;
-        border: none;
-        border-radius: 0 4px 4px 0;
-        cursor: pointer;
-        transition: background-color 0.3s;
-    }
-
-    .submit-button:hover {
-        background-color: gray;
-    }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: #999;
+         -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  canvas { position: fixed; inset: 0; touch-action: none; display: block; }
+  .hud { position: fixed; z-index: 1; padding: 16px; }
+  #info { top: 0; left: 0; pointer-events: none; white-space: pre; font-variant-numeric: tabular-nums; }
+  #cams { top: 0; right: 0; display: flex; flex-direction: column; align-items: flex-end; }
+  #lift { bottom: 0; left: 0; right: 0; display: flex; justify-content: center; pointer-events: none;
+          padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+  #credit { bottom: 0; right: 0; font-size: 10px; }
+  #credit a { color: #666; }
+  button { font: inherit; color: #999; background: none; border: 0; padding: 5px 0 5px 16px; cursor: pointer; }
+  button:hover { color: #fff; }
+  button:focus-visible { outline: 1px solid #fff; outline-offset: 2px; }
+  #cams button[aria-pressed=true] { color: var(--me, #fff); }
+  #up { pointer-events: auto; touch-action: none; width: 72px; height: 72px; padding: 0; border-radius: 50%;
+        border: 1px solid #666; background: #000a; color: #ccc; font-size: 22px; }
+  #up.on { border-color: var(--me, #fff); color: var(--me, #fff); }
+  [hidden] { display: none; }
 </style>
-
-    <script src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
-    <!-- gsap -->
-    <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
 </head>
-
 <body>
-
-    <div x-data="gradientComponent()" class="gradient-container">
-        <div x-ref="gradient" id="gradient"></div>
-        <div id="controls" style="position: fixed; top: 10px; left: 10px; color: #fff;">
-            <button @click="decreaseColors">-</button>
-            <span x-text="colors.length - 2"></span>
-            <button @click="increaseColors">+</button>
-        </div>
-        <div id="output"></div>
-        <div x-data="formComponent" class="fixed-form">
-    <form @submit.prevent="submitForm" class="form-container">
-        <input name="message" type="text" x-model="message" placeholder="Skriv något..." required class="text-input">
-        <button type="submit" class="submit-button">Skicka</button>
-    </form>
-        </div>
-    </div>
-
-    <script>
-    function formComponent() {
-        return {
-            message: '',
-            async submitForm() {
-                try {
-                    let formData = new FormData();
-                    formData.append('message', this.message);
-
-                    const response = await fetch('/update', {
-                        method: 'POST',
-                        body: formData,
-                    });
-
-                    if (response.ok) {
-                        // Hantera lyckat svar här
-                        console.log('Meddelandet skickat!');
-                        this.message = ''; // Rensa fältet efter skickat meddelande
-                    } else {
-                        // Hantera fel
-                        alert('Det gick inte att skicka meddelandet.');
-                    }
-                } catch (error) {
-                    console.error('Ett fel inträffade:', error);
-                }
-            },
-        };
-    }
-</script>
-
-    <script>
-        if (typeof (EventSource) !== "undefined") {
-            var source = new EventSource("/sse");
-
-            source.onmessage = function (event) {
-                // Kolla om meddelandet börjar med "clients:"
-                if (event.data.startsWith("clients:")) {
-                    var clientCount = event.data.split(":")[1].trim();
-                    console.log("Antal anslutna klienter:", clientCount);
-                    document.dispatchEvent(new CustomEvent('clientCount', { detail: clientCount }));
-                } else {
-                    document.getElementById("output").innerHTML += event.data + "<br>";
-                }
-            };
-
-            source.onerror = function (event) {
-                console.error("SSE-fel:", event);
-            };
-        } else {
-            document.getElementById("output").innerHTML = "Tyvärr, din webbläsare stöder inte Server-Sent Events.";
-        }
-    </script>
-    <script>
-        function gradientComponent() {
-            return {
-                palette: [
-                    '#797d62', // 1
-                    '#9b9b7a', // 2
-                    '#baa587', // 3
-                    '#d9ae94', // 4
-                    '#f1dca7', // 5
-                    '#ffcb69', // 6
-                    '#e8ac65', // 7
-                    '#d08c60', // 8
-                    '#b58463', // 9
-                    '#997b66'  // 10
-                ],
-                colors: [{ color: '#797d62', percent: 0 }, { color: '#797d62', percent: 50 }], // Initiera med första färgen två gånger
-
-                // Lägg till färger i ordning från paletten
-                increaseColors() {
-                    if (this.colors.length - 1 < this.palette.length) {
-                        // Skapa ett objekt för att animera gradienten
-                        const gradientObj = {
-                            // Startvärde för procent (100% dividerat på antal nuvvarande färger)
-                            percent: 100 / this.colors.length,
-                            // Startvärde för ny färg är alltid första färgen
-                            newColor: this.colors[0].color
-                        }
-                        // hämta en färg från paletten
-                        const nextColor = this.palette[this.colors.length - 1];
-                        // Lägg till färgen i 
-                        this.colors.splice(1, 0, { color: nextColor, percent: 100 / this.colors.length });
-
-                        gsap.to(gradientObj, {
-                            // Slutvärde är nya längden på färg-arrayen
-                            percent: 100 / this.colors.length,
-                            // Slutvärde för ny färg är färgen som lades till
-                            newColor: nextColor,
-                            duration: 1,
-                            onUpdate: () => {
-                                // Uppdatera gradienten
-
-                                // for-loop för att uppdatera alla färger utom [1] 
-                                for (let i = 1; i < this.colors.length; i++) {
-                                    if (i === 1) {
-                                        this.colors[1].color = gradientObj.newColor;
-                                        this.colors[1].percent = gradientObj.percent;
-                                    } else {
-                                        this.colors[i].percent = gradientObj.percent * i;
-                                    }
-
-                                }
-
-                                this.colorize();
-                            }
-                        });
-
-
-                    }
-
-
-                },
-
-                // Ta bort färger men behåll första och sista
-                decreaseColors() {
-
-                    if (this.colors.length === 2) return
-
-                    const gradientObj = {
-                        // Startvärde för procent (100% dividerat på antal nuvvarande färger)
-                        percent: this.colors[1].percent,
-                        // Startvärde för ny färg är alltid senast tillagda färgen
-                        newColor: this.colors[1].color
-                    }
-
-                    // Ta bort färgen
-                    gsap.to(gradientObj, {
-                        percent: 100 / (this.colors.length - 1),
-                        newColor: this.colors[0].color,
-                        duration: 1,
-                        onUpdate: () => {
-                            this.colors[1].color = gradientObj.newColor;
-                            this.colors[1].percent = gradientObj.percent;
-                            this.colorize();
-                        },
-                        onComplete: () => {
-                            this.colors.splice(1, 1);
-
-                        }
-                    });
-
-
-                },
-
-                colorize() {
-
-
-                    // Skapa färgstopp för gradienten
-                    let colorStops = this.colors.flatMap((c) => {
-                        return [`${c.color} ${c.percent}%`];
-                    });
-
-
-                    let backgroundStyle = `conic-gradient(${colorStops.join(', ')})`;
-
-
-                    // Skapa conic gradient-stilen med alla färger i colors-arrayen med värdena från objektet
-                    gsap.set(this.$refs.gradient, { background: backgroundStyle });
-
-
-                },
-
-
-                // Skapa gradient-stilen
-                gradientStyle: '',
-                init() {
-                    document.addEventListener('clientCount', (event) => {
-                        if (event.detail > this.colors.length - 2) {
-                            this.increaseColors();
-                        } else {
-                            this.decreaseColors();
-                        }
-                        console.log('clientCount', event.detail);
-                    });
-                    this.colorize();
-                },
-            };
-        }
-    </script>
+<div class="hud" id="info">ansluter …</div>
+<div class="hud" id="cams"></div>
+<div class="hud" id="lift"><button id="up" aria-label="Håll in för att stiga" title="Håll in (eller mellanslag)">▲</button></div>
+<div class="hud" id="credit"><a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></div>
+<script type="module" src="/app.js"></script>
 </body>
-
 </html>

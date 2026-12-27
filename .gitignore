@@ -1,3 +1,4 @@
 slebboapp
-.DS_StoreY
+.DS_Store
 .env
+data/

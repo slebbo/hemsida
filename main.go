@@ -1,172 +1,182 @@
 package main
 
 import (
+	"embed"
+	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log"
+	"math"
+	"net"
 	"net/http"
-	"sync"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
 	"github.com/joho/godotenv"
 )
 
-// Broker hanterar klientanslutningar och meddelanden
-type Broker struct {
-	// Mapp över anslutna klienter
-	clients map[chan string]bool
-	// Mutex för att säkra tråd-säkerhet
-	mutex         sync.Mutex
-	clientChanges chan int // Ny kanal för klientändringar
-}
+//go:embed public
+var embedded embed.FS
 
-// Skapar en ny Broker-instans
-func NewBroker() *Broker {
-	return &Broker{
-		clients:       make(map[chan string]bool),
-		clientChanges: make(chan int),
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
 	}
-}
-
-// ServeHTTP hanterar inkommande SSE-anslutningar
-func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	log.Println("Ny klient ansluten")
-
-	// Ställ in rätt headers
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-
-	// Skapa en kanal för denna klient
-	messageChan := make(chan string)
-
-	// Lägg till klienten till listan
-	b.mutex.Lock()
-	b.clients[messageChan] = true
-	clientCount := len(b.clients)
-	b.mutex.Unlock()
-
-	b.clientChanges <- clientCount
-
-	// Ta bort klienten när funktionen avslutas
-	defer func() {
-		b.mutex.Lock()
-		delete(b.clients, messageChan)
-		b.mutex.Unlock()
-		close(messageChan)
-		log.Println("Klient frånkopplad")
-
-		b.clientChanges <- clientCount
-	}()
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "Din webbläsare stöder inte SSE", http.StatusInternalServerError)
-		return
-	}
-
-	// Lyssnar på meddelanden för denna anslutning
-	for {
-		select {
-		case msg, ok := <-messageChan:
-			if !ok {
-				log.Println("Meddelandekanalen stängd")
-				return
-			}
-			// Skicka meddelandet till klienten
-			fmt.Fprintf(w, "data: %s\n\n", msg)
-			flusher.Flush()
-		case <-r.Context().Done():
-			// Klienten har stängt anslutningen
-			log.Println("Klienten kopplade från")
-			return
-		}
-	}
-}
-
-// Broadcast skickar ett meddelande till alla anslutna klienter
-func (b *Broker) Broadcast(message string) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	for clientChan := range b.clients {
-		select {
-		case clientChan <- message:
-			// Meddelande skickat
-		default:
-			// Om klienten inte kan ta emot, ta bort den
-			close(clientChan)
-			delete(b.clients, clientChan)
-		}
-	}
-}
-
-func (b *Broker) Start() {
-	go func() {
-		for {
-			select {
-			case clientCount := <-b.clientChanges:
-				// Skapa ett meddelande med antalet klienter
-				message := fmt.Sprintf("clients: %d", clientCount)
-				b.Broadcast(message)
-			}
-		}
-	}()
+	return fallback
 }
 
 func main() {
-	broker := NewBroker()
-	broker.Start() // Starta hanteringen av klientändringar
-	// SSE Endpoint
-	http.Handle("/sse", broker)	
-
-
-	dotenvPath := os.Getenv("DOTENV_PATH")
-    if dotenvPath == "" {
-        dotenvPath = ".env" // Fallback om ingen specifik sökväg finns
-    }
-
-	
-	// Ladda .env-filen
-	dotenv_err := godotenv.Load(dotenvPath)
-	if dotenv_err != nil {
-		log.Fatalf("Error loading .env file")
+	if err := godotenv.Load(env("DOTENV_PATH", ".env")); err != nil {
+		log.Println("ingen .env, använder miljövariabler och standardvärden")
 	}
 
-	// Hämta sökvägen från miljövariabeln
-	publicDir := os.Getenv("PUBLIC_DIR")
-	if publicDir == "" {
-		log.Fatal("PUBLIC_DIR is not set in .env")
-	}
-	
-	
-	// Endpoint för att skicka nya meddelanden
-	http.HandleFunc("/update", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "Endast POST-metoden stöds", http.StatusMethodNotAllowed)
-			return
-		}
-		// Hämta meddelandet från POST-data
-		message := r.FormValue("message")
-		if message == "" {
-			http.Error(w, "Meddelandet kan inte vara tomt", http.StatusBadRequest)
-			return
-		}
-		// Broadcasta meddelandet till alla klienter
-		broker.Broadcast(message)
-		fmt.Fprintf(w, "Meddelandet '%s' skickades till %d klient(er)\n", message, len(broker.clients))
-		log.Printf("Meddelandet '%s' skickades till %d klient(er)", message, len(broker.clients))
-	})
-
-	// Test-endpoint för att verifiera serverfunktion
-	http.HandleFunc("/test", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintln(w, "Servern fungerar!")
-	})
-
-	// Statisk filserver för frontend
-	http.Handle("/", http.FileServer(http.Dir(publicDir)))
-	// http.Handle("/public/", http.StripPrefix("/public/", http.FileServer(http.Dir("./public"))))
-
-	fmt.Println("Servern körs på http://localhost:8080")
-	err := http.ListenAndServe(":8080", nil)
+	store, err := openStore(os.Getenv("DATABASE_URL"))
 	if err != nil {
-		log.Fatal("ListenAndServe: ", err)
+		log.Fatal("databas: ", err)
 	}
+	geo := openGeo(env("GEOIP_DB", "data/geoip.mmdb"))
+	hub, err := newHub(store, geo)
+	if err != nil {
+		log.Fatal("hub: ", err)
+	}
+	go hub.run()
+
+	var files http.FileSystem
+	if dir := os.Getenv("PUBLIC_DIR"); dir != "" {
+		files = http.Dir(dir)
+	} else {
+		sub, _ := fs.Sub(embedded, "public")
+		files = http.FS(sub)
+	}
+	static := http.FileServer(files)
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/vendor/") {
+			w.Header().Set("Cache-Control", "public, max-age=604800")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		static.ServeHTTP(w, r)
+	})
+	http.HandleFunc("/api/stream", hub.handleStream)
+	http.HandleFunc("/api/up", hub.handleUp)
+	http.HandleFunc("/api/origin", hub.handleOrigin)
+
+	go func() {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+		<-sig
+		hub.flush()
+		os.Exit(0)
+	}()
+
+	addr := ":" + env("PORT", "8080")
+	log.Println("kör på", addr)
+	log.Fatal(http.ListenAndServe(addr, nil))
+}
+
+// clientIP litar bara på proxy-headers när anslutningen kommer från en lokal proxy.
+func clientIP(r *http.Request) net.IP {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip := net.ParseIP(host)
+	if ip == nil || !(ip.IsLoopback() || ip.IsPrivate()) {
+		return ip
+	}
+	if h := net.ParseIP(strings.TrimSpace(r.Header.Get(env("IP_HEADER", "X-Real-IP")))); h != nil {
+		return h
+	}
+	// Sista posten är den som vår egen proxy lade till, resten kan klienten hitta på.
+	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	if h := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); h != nil {
+		return h
+	}
+	return ip
+}
+
+func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming stöds inte", http.StatusInternalServerError)
+		return
+	}
+	c, hello, err := h.join(r.URL.Query().Get("token"), clientIP(r))
+	if err != nil {
+		log.Println("join:", err)
+		http.Error(w, "försök igen", http.StatusServiceUnavailable)
+		return
+	}
+	defer h.leave(c)
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no") // nginx får inte buffra
+	w.Write(hello)
+	flusher.Flush()
+	for {
+		select {
+		case msg, ok := <-c.out:
+			if !ok {
+				return // för långsam klient, den återansluter själv
+			}
+			if _, err := w.Write(msg); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func readBody(w http.ResponseWriter, r *http.Request, v interface{}) bool {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST", http.StatusMethodNotAllowed)
+		return false
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(v) != nil {
+		http.Error(w, "ogiltig json", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (h *Hub) handleUp(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Token string
+		Up    bool
+		Seq   int64 // tidsstämpel, så att omkastade anrop inte lämnar knappen intryckt
+	}
+	if !readBody(w, r, &b) {
+		return
+	}
+	h.setUp(b.Token, b.Up, b.Seq)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Hub) handleOrigin(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Token    string
+		Lat, Lon float64
+	}
+	if !readBody(w, r, &b) {
+		return
+	}
+	if math.Abs(b.Lat) > 90 || math.Abs(b.Lon) > 180 {
+		http.Error(w, "ogiltig position", http.StatusBadRequest)
+		return
+	}
+	if !h.setOrigin(b.Token, b.Lat, b.Lon) {
+		http.Error(w, "du har redan åkt för långt", http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func event(name string, v interface{}) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		log.Println("json:", err)
+	}
+	return []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", name, b))
 }

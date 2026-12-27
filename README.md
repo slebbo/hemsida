@@ -1,2 +1,36 @@
 # Hemsida
 The word “Hemsida” is of Swedish 🇸🇪 origins and roughly translates to “welcome to my little nook here on the World Wide Web.”
+
+En jordglob i wireframe. Varje besökare åker runt den, ett varv per dygn, och ritar ett spår.
+
+## Köra
+
+```bash
+go build && ./slebboapp
+```
+
+Inget byggsteg för frontend. Inställningar i `.env`, se `.env.example`. Med `PUBLIC_DIR=./public` räcker `git pull` för
+att ändringar i `public/` ska synas. Tabellerna skapas automatiskt.
+
+nginx behöver skicka vidare besökarens IP, annars ser alla ut att vara samma besökare:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_read_timeout 1h;
+}
+```
+
+## Var finns vad
+
+- `public/app.js` – allt i webbläsaren. Kameror, spårbredd och nät justeras överst i filen.
+- `hub.go` – resenärer, fysik och utskick (SSE).
+- `store.go` – Postgres. `geo.go` – IP till plats.
+
+## Tangenter
+
+Mellanslag/W/↑ stig · 1–6 eller C byt kamera · dra/scrolla justera kameran · 0 eller dubbelklick återställ · +/- spårbredd
+
+`public/vendor/three-0.188.min.js` innehåller bara de delar av three.js som används. Behövs fler, bygg om den med
+`echo "export { BufferAttribute, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineSegments, LinearSRGBColorSpace, Mesh, PerspectiveCamera, Scene, ShaderMaterial, Sphere, Vector3, WebGLRenderer } from 'three'" | npx esbuild --bundle --minify --format=esm`.

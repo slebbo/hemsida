@@ -1,0 +1,602 @@
+import * as THREE from '/vendor/three-0.188.min.js';
+
+// ============================================================ RATTAR ATT VRIDA PÅ
+// Längder i km, vinklar i grader.
+
+// yaw: 0 = kameran bakom dig och tittar framåt, 180 = framför dig och tittar bakåt på spåret.
+// pitch: hur högt kameran sitter, 90 = rakt ovanifrån. lift: höjer punkten kameran tittar på.
+// Dra och scrolla på sidan för att prova. Värdena visas uppe till vänster.
+const CAMERAS = {
+  'bakåt':          { yaw: 180, pitch: 14, dist: 4,     lift: 0 },
+  'följ':           { yaw: 0,   pitch: 18, dist: 5,     lift: 0 },
+  'snett ovanifrån':{ yaw: 145, pitch: 38, dist: 40,    lift: 0 },
+  'fågel':          { yaw: 0,   pitch: 89, dist: 150,   lift: 0 },
+  'first-person':   { yaw: 0,   pitch: 2,  dist: 0.01,  lift: 0.25 },
+  'glob':           { yaw: 0,   pitch: 89, dist: 14000, lift: 0 },
+};
+const FOV = 60;
+
+const TRAIL = {
+  width: 0.06,    // halva bredden
+  volume: 0.6,    // tjocklek i förhållande till bredden
+  minPixels: 1.2, // halva bredden på skärmen, så att spår syns på håll
+};
+
+const GRID = {
+  color: 0x8a8a8a,
+  opacity: 0.55,
+  backOpacity: 0.09, // baksidan av jorden, genom marken
+  maxLevel: 12,      // finaste rutorna: 12 ≈ 300 m, 13 ≈ 150 m ...
+  detail: 1.5,       // högre = tätare nät längre bort
+};
+
+// ============================================================ FYSIK (samma som hub.go)
+const R = 6371;
+const OMEGA = 2 * Math.PI / 86400, G = 9.81, CLIMB = 500, MAX_ALT = 51880;
+
+function step(t, dt) {
+  t.th += OMEGA * dt;
+  if (t.up) {
+    t.alt = Math.min(MAX_ALT, t.alt + CLIMB * dt);
+  } else if (t.alt > 0) {
+    t.alt += t.v * dt - G * dt * dt / 2;
+    t.v -= G * dt;
+    if (t.alt <= 0) t.alt = t.v = 0;
+  }
+}
+
+// ============================================================ SCEN
+const $ = id => document.getElementById(id);
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const rad = Math.PI / 180;
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.prepend(renderer.domElement);
+const canvas = renderer.domElement;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(FOV, 1, 0.01, 30000);
+
+const shared = {
+  camDir: { value: V(0, 0, 1) },   // kamerans riktning från jordens mitt
+  camHorizon: { value: 0 },        // vinkel till horisonten
+  pixel: { value: 0.001 },         // km per pixel på 1 km avstånd
+  width: { value: store.get('width') || TRAIL.width },
+  volume: { value: TRAIL.volume },
+  minPixels: { value: TRAIL.minPixels },
+};
+
+// 1 = framför horisonten, 0 = skymd av jorden. Billigare och stabilare än en djupbuffert.
+const HORIZON = `
+  uniform vec3 camDir; uniform float camHorizon;
+  float facing(vec3 world, float alt) {
+    float h = alt / ${R}.0;
+    float ang = 2.0 * asin(min(1.0, length(normalize(world) - camDir) * 0.5));
+    float hor = camHorizon + atan(sqrt(h * (2.0 + h)));
+    return 1.0 - smoothstep(hor, hor * 1.1 + 0.0005, ang);
+  }`;
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = camera.aspect < 1 ? FOV + 15 : FOV;
+  shared.pixel.value = 2 * Math.tan(camera.fov * rad / 2) / innerHeight;
+}
+addEventListener('resize', resize);
+resize();
+
+// ============================================================ GLOB
+// Kub utblåst till en sfär, uppdelad i ett quadtree: rutor nära kameran delas i fyra,
+// om och om igen (LOD, "level of detail"). Finare linjer tonas in med avståndet.
+const CELLS = 8;
+const FACES = [
+  [V(1,0,0), V(0,1,0), V(0,0,1)], [V(-1,0,0), V(0,0,1), V(0,1,0)],
+  [V(0,1,0), V(0,0,1), V(1,0,0)], [V(0,-1,0), V(1,0,0), V(0,0,1)],
+  [V(0,0,1), V(1,0,0), V(0,1,0)], [V(0,0,-1), V(0,1,0), V(1,0,0)],
+];
+const sizeAt = level => R * Math.PI / 2 / 2 ** level;
+
+function onSphere(face, u, v) { // u, v i 0..1
+  const [n, a, b] = FACES[face];
+  return n.clone()
+    .addScaledVector(a, Math.tan((u * 2 - 1) * Math.PI / 4))
+    .addScaledVector(b, Math.tan((v * 2 - 1) * Math.PI / 4))
+    .setLength(R);
+}
+
+const gridMaterial = new THREE.ShaderMaterial({
+  transparent: true, depthTest: false, depthWrite: false,
+  uniforms: {
+    ...shared,
+    color: { value: new THREE.Color().setHex(GRID.color, THREE.LinearSRGBColorSpace) },
+    front: { value: GRID.opacity }, back: { value: GRID.backOpacity },
+  },
+  vertexShader: `
+    attribute float reach; varying float a;
+    uniform float front, back; ${HORIZON}
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * mv;
+      a = mix(back, front, facing((modelMatrix * vec4(position, 1.0)).xyz, 0.0))
+        * (1.0 - smoothstep(0.4, 1.0, length(mv.xyz) / reach));
+    }`,
+  fragmentShader: `
+    uniform vec3 color; varying float a;
+    void main() { gl_FragColor = vec4(color, a); }`,
+});
+
+const nodes = new Map();
+let frame = 0;
+
+function gridNode(face, level, x, y) {
+  const id = `${face}/${level}/${x}/${y}`;
+  let n = nodes.get(id);
+  if (!n) {
+    const s = 1 / 2 ** level;
+    n = { center: onSphere(face, (x + .5) * s, (y + .5) * s), mesh: null };
+    nodes.set(id, n);
+  }
+  n.used = frame;
+  return n;
+}
+
+function buildGrid(n, face, level, x, y) {
+  const s = 1 / 2 ** level, segs = Math.max(CELLS, 64 >> level);
+  const total = CELLS * 2 ** level, pos = [], reach = [];
+  for (const flip of [false, true]) {
+    const offset = (flip ? y : x) * CELLS;
+    for (let i = 0; i <= CELLS; i++) {
+      const g = offset + i;
+      if (i === CELLS && g !== total) continue; // grannen ritar den kanten
+      // Hur grov är den här linjen? Linjer som även finns i grövre nivåer syns längre bort.
+      let coarse = level;
+      for (let q = g; coarse > 0 && q % 2 === 0; q /= 2) coarse--;
+      const r = coarse === 0 ? 1e9 : GRID.detail * sizeAt(coarse - 1);
+      let prev = null;
+      for (let j = 0; j <= segs; j++) {
+        const a = g / total, b = ((flip ? x : y) + j / segs) * s;
+        const p = (flip ? onSphere(face, b, a) : onSphere(face, a, b)).sub(n.center);
+        if (prev) { pos.push(...prev, ...p); reach.push(r, r); }
+        prev = p;
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('reach', new THREE.Float32BufferAttribute(reach, 1));
+  n.mesh = new THREE.LineSegments(geo, gridMaterial);
+  n.mesh.position.copy(n.center);
+  scene.add(n.mesh);
+}
+
+function drawGrid(face, level, x, y) {
+  const n = gridNode(face, level, x, y), size = sizeAt(level);
+  const near = camera.position.distanceTo(n.center) - size * 0.75;
+  if (level < GRID.maxLevel && near < GRID.detail * size) {
+    for (let i = 0; i < 4; i++) drawGrid(face, level + 1, x * 2 + (i & 1), y * 2 + (i >> 1));
+    return;
+  }
+  if (!n.mesh) buildGrid(n, face, level, x, y);
+  n.drawn = frame;
+}
+
+function updateGrid() {
+  for (let f = 0; f < 6; f++) drawGrid(f, 0, 0, 0);
+  for (const [id, n] of nodes) {
+    if (n.mesh) n.mesh.visible = n.drawn === frame;
+    if (frame - n.used > 300) {
+      if (n.mesh) { scene.remove(n.mesh); n.mesh.geometry.dispose(); }
+      nodes.delete(id);
+    }
+  }
+}
+
+// ============================================================ SPÅR
+// Ett spår är höjd som funktion av vinkel längs storcirkeln. Färdiga bitar ligger i ett
+// binärt träd med samma LOD-idé som globen, och spetsen byggs om varje bildruta.
+const PIECE = 0.025, LEVELS = 8, SAMPLES = 32; // PIECE i radianer ≈ 160 km
+
+const trailVertex = `
+  attribute vec3 side; attribute float top; attribute float alt; attribute float shade;
+  uniform float pixel, width, volume, minPixels; varying float a; varying float light; ${HORIZON}
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    float w = max(width, minPixels * pixel * length(mv.xyz));
+    mv.xyz += mat3(modelViewMatrix) * side * w * mix(1.0, volume, top);
+    gl_Position = projectionMatrix * mv;
+    a = mix(0.18, 1.0, facing((modelMatrix * vec4(position, 1.0)).xyz, alt));
+    light = shade;
+  }`;
+const trailFragment = `
+  uniform vec3 color; varying float a; varying float light;
+  void main() { gl_FragColor = vec4(color * light, a); }`;
+
+const travellers = new Map();
+let me = null;
+
+function pointAt(t, th, altM, out = V()) {
+  return out.copy(t.p0).multiplyScalar(Math.cos(th)).addScaledVector(t.d0, Math.sin(th))
+    .multiplyScalar(R + altM / 1000);
+}
+
+// Sista brytpunkten med vinkel <= th.
+function keyBefore(t, th) {
+  let lo = 0, hi = t.k.length / 2 - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t.k[m * 2] <= th) lo = m; else hi = m - 1; }
+  return lo;
+}
+function altAt(t, th) {
+  const i = keyBefore(t, th) * 2;
+  const a = t.k[i], b = t.k[i + 1];
+  if (th <= a) return b;
+  const next = i + 2 < t.k.length && t.k[i + 2] <= t.th;
+  const c = next ? t.k[i + 2] : t.th, d = next ? t.k[i + 3] : t.alt;
+  return c <= a ? d : b + (d - b) * Math.min(1, (th - a) / (c - a));
+}
+
+function buildTube(t, from, to, step, withKeys, mesh) {
+  const ths = [];
+  let i = (keyBefore(t, from) + 1) * 2;
+  for (let th = from; ; th = Math.min(th + step, to)) {
+    if (withKeys) for (; i < t.k.length && t.k[i] < th; i += 2) if (t.k[i] > from) ths.push(t.k[i]);
+    ths.push(th);
+    if (th >= to) break;
+  }
+  const n = ths.length;
+  let geo = mesh?.geometry;
+  if (!geo || geo.attributes.alt.count < n * 4) {
+    geo?.dispose();
+    const cap = mesh ? n * 2 : n;
+    geo = new THREE.BufferGeometry();
+    for (const [name, size] of [['position', 3], ['side', 3], ['top', 1], ['alt', 1], ['shade', 1]])
+      geo.setAttribute(name, new THREE.BufferAttribute(new Float32Array(cap * 4 * size), size));
+    const index = [];
+    for (let s = 0; s < cap - 1; s++) for (let c = 0; c < 4; c++) {
+      const a = s * 4 + c, b = s * 4 + (c + 1) % 4;
+      index.push(a, b, a + 4, b, b + 4, a + 4);
+    }
+    geo.setIndex(index);
+    geo.boundingSphere = new THREE.Sphere();
+  }
+  if (!mesh) {
+    mesh = new THREE.Mesh(geo, t.material);
+    mesh.renderOrder = 1;
+    scene.add(mesh);
+  }
+  mesh.geometry = geo;
+  const { position: P, side: S, top: T, alt: A, shade: L } = geo.attributes;
+  const anchor = pointAt(t, to, altAt(t, to), mesh.position), p = V(), u = V();
+  let reach = 0;
+  for (let s = 0; s < n; s++) {
+    const alt = altAt(t, ths[s]);
+    pointAt(t, ths[s], alt, p);
+    u.copy(p).normalize();
+    p.sub(anchor);
+    reach = Math.max(reach, p.length());
+    for (let c = 0; c < 4; c++) { // höger, upp, vänster, ner
+      const v = s * 4 + c, d = c & 1 ? u : t.right, sign = c < 2 ? 1 : -1;
+      P.setXYZ(v, p.x, p.y, p.z);
+      S.setXYZ(v, d.x * sign, d.y * sign, d.z * sign);
+      T.setX(v, c & 1);
+      A.setX(v, alt / 1000);
+      L.setX(v, [0.6, 1, 0.75, 0.3][c]);
+    }
+  }
+  for (const a of [P, S, T, A, L]) a.needsUpdate = true;
+  geo.setDrawRange(0, (n - 1) * 24);
+  // Marginal för minsta bredd i pixlar på långt håll.
+  geo.boundingSphere.radius = reach + 100;
+  return mesh;
+}
+
+function drawPiece(t, level, i, limit) {
+  const len = PIECE * 2 ** level, from = Math.max(i * len, t.k[0]), to = (i + 1) * len;
+  if (i * len >= limit * PIECE - 1e-9 || to <= t.k[0]) return;
+  if (level > 0) {
+    const mid = pointAt(t, (i + .5) * len, 0);
+    const near = camera.position.distanceTo(mid) - Math.min(len / 2, 2) * R;
+    if (to > limit * PIECE + 1e-9 || near < 2 * len * R) {
+      drawPiece(t, level - 1, i * 2, limit);
+      drawPiece(t, level - 1, i * 2 + 1, limit);
+      return;
+    }
+  }
+  const id = level + '/' + i;
+  let piece = t.pieces.get(id);
+  if (!piece) t.pieces.set(id, piece = { mesh: buildTube(t, from, to, len / SAMPLES, level < 3) });
+  piece.drawn = frame;
+}
+
+function updateTrail(t) {
+  // En bit är färdig först när serverns brytpunkter säkert hunnit fram (några sekunder).
+  const limit = Math.max(0, Math.floor((t.th - 0.0004) / PIECE));
+  const block = 2 ** LEVELS;
+  for (let i = 0; i * block < limit; i++) drawPiece(t, LEVELS, i, limit);
+  for (const [id, p] of t.pieces) {
+    p.mesh.visible = p.drawn === frame;
+    if (frame - p.drawn > 600) { drop(p.mesh); t.pieces.delete(id); }
+  }
+  const far = t.tip && camera.position.distanceTo(t.tip.position) > 500;
+  if (!t.tip || (t.on && (!far || frame % 15 === 0)) || t.stale) {
+    const from = Math.max(limit * PIECE, t.k[0]);
+    t.tip = buildTube(t, from, Math.max(t.th, from + 1e-9), PIECE / SAMPLES, true, t.tip);
+    t.stale = false;
+  }
+}
+
+function drop(mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
+
+function removeTraveller(id) {
+  const t = travellers.get(id);
+  if (!t) return;
+  for (const p of t.pieces.values()) drop(p.mesh);
+  if (t.tip) drop(t.tip);
+  t.material.dispose();
+  travellers.delete(id);
+}
+
+function addTraveller(d) {
+  removeTraveller(d.id);
+  const t = { ...d, up: !!d.up, pieces: new Map(), tip: null, dth: 0, dalt: 0 };
+  if (!t.k?.length) t.k = [t.th, t.alt];
+  const la = d.lat * rad, lo = d.lon * rad, h = d.hdg * rad;
+  // y pekar mot nordpolen
+  t.p0 = V(Math.cos(la) * Math.sin(lo), Math.sin(la), Math.cos(la) * Math.cos(lo));
+  const north = V(-Math.sin(la) * Math.sin(lo), Math.cos(la), -Math.sin(la) * Math.cos(lo));
+  const east = V(Math.cos(lo), 0, -Math.sin(lo));
+  t.d0 = north.multiplyScalar(Math.cos(h)).addScaledVector(east, Math.sin(h));
+  t.right = V().crossVectors(t.d0, t.p0).normalize();
+  t.css = `hsl(${d.hue} 90% 60%)`;
+  t.material = new THREE.ShaderMaterial({
+    transparent: true, side: THREE.DoubleSide,
+    uniforms: { ...shared, color: { value: new THREE.Color().setHSL(d.hue / 360, 0.9, 0.6, THREE.LinearSRGBColorSpace) } },
+    vertexShader: trailVertex, fragmentShader: trailFragment,
+  });
+  travellers.set(d.id, t);
+  return t;
+}
+
+// ============================================================ SERVER
+let es = null, token = store.get('token'), live = false, retry = 0, lastTick = 0;
+
+function setMe(t) {
+  me = t;
+  document.documentElement.style.setProperty('--me', t.css);
+}
+
+function connect() {
+  clearTimeout(retry);
+  if (es || document.hidden) return;
+  es = new EventSource('/api/stream' + (token ? '?token=' + encodeURIComponent(token) : ''));
+  es.addEventListener('hello', e => {
+    const d = JSON.parse(e.data);
+    store.set('token', token = d.token);
+    for (const id of [...travellers.keys()]) removeTraveller(id);
+    for (const t of d.all) addTraveller(t);
+    setMe(travellers.get(d.you));
+    live = true;
+    lastTick = performance.now();
+    sendUp();
+  });
+  es.addEventListener('join', e => {
+    const t = addTraveller(JSON.parse(e.data));
+    if (me?.id === t.id) setMe(t);
+  });
+  es.addEventListener('leave', e => {
+    const d = JSON.parse(e.data), t = travellers.get(d.id);
+    if (t) Object.assign(t, { on: false, th: d.th, alt: d.alt, stale: true });
+  });
+  es.addEventListener('tick', e => {
+    const d = JSON.parse(e.data);
+    lastTick = performance.now();
+    for (const [id, th, alt] of d.k || []) travellers.get(id)?.k.push(th, alt);
+    for (const [id, th, alt, v, up] of d.t) {
+      const t = travellers.get(id);
+      if (!t) continue;
+      // Rätta mjukt mot servern, hoppa bara om det skiljer mycket.
+      t.dth = th - t.th;
+      if (Math.abs(t.dth) > 0.0005) { t.th = th; t.dth = 0; }
+      if (t === me && t.up !== !!up) continue; // servern har inte hört knappen än
+      t.up = !!up; t.v = v; t.dalt = alt - t.alt;
+      if (Math.abs(t.dalt) > 2000) { t.alt = alt; t.dalt = 0; }
+    }
+  });
+  es.onerror = () => { disconnect(); retry = setTimeout(connect, 1500); };
+}
+
+function disconnect() {
+  es?.close();
+  es = null;
+  live = false;
+  saveLocal();
+}
+
+function saveLocal() {
+  if (!me) return;
+  const { id, lat, lon, hdg, hue, th, alt, v } = me;
+  store.set('me', { id, lat, lon, hdg, hue, th, alt, v });
+}
+
+function post(path, body) {
+  return fetch(path, { method: 'POST', body: JSON.stringify({ token, ...body }), keepalive: true });
+}
+
+// Bara den som tittar åker: byt flik och spåret stannar.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { press(false); clearTimeout(retry); disconnect(); } else connect();
+});
+addEventListener('pagehide', saveLocal);
+addEventListener('pageshow', e => { if (e.persisted) { disconnect(); connect(); } });
+setInterval(saveLocal, 5000);
+
+// ============================================================ KONTROLLER
+let holding = false, seq = 0;
+
+function sendUp() {
+  if (!token) return;
+  seq = Math.max(Date.now(), seq + 1);
+  post('/api/up', { up: holding, seq }).catch(() => {});
+}
+function press(on) {
+  if (holding === on) return;
+  holding = on;
+  $('up').classList.toggle('on', on);
+  if (me) { me.up = on; me.v = on ? CLIMB : 0; me.dalt = 0; }
+  if (live) sendUp();
+}
+
+$('up').addEventListener('pointerdown', e => { e.preventDefault(); $('up').setPointerCapture(e.pointerId); press(true); });
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('up').addEventListener(ev, () => press(false));
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('blur', () => press(false));
+
+const isUp = e => e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW';
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (isUp(e)) { e.preventDefault(); press(true); }
+  else if (e.key >= '1' && e.key <= '9') setCamera(Object.keys(CAMERAS)[e.key - 1]);
+  else if (e.key === 'c') {
+    const names = Object.keys(CAMERAS);
+    setCamera(names[(names.indexOf(cam) + 1) % names.length]);
+  }
+  else if (e.key === '0') resetCamera();
+  else if (e.key === '+' || e.key === '-') {
+    shared.width.value *= e.key === '+' ? 1.25 : 0.8;
+    store.set('width', shared.width.value);
+  }
+});
+addEventListener('keyup', e => { if (isUp(e)) { e.preventDefault(); press(false); } });
+
+// ---------- kamera
+const views = {};
+for (const [name, c] of Object.entries(CAMERAS)) views[name] = { ...c, ...store.get('cam:' + name) };
+let cam = store.get('cam');
+if (!views[cam]) cam = Object.keys(CAMERAS)[0];
+const now = { ...views[cam] };
+
+const camButtons = {};
+for (const name of Object.keys(CAMERAS)) {
+  const b = camButtons[name] = document.createElement('button');
+  b.textContent = name;
+  b.onclick = () => { setCamera(name); b.blur(); };
+  $('cams').append(b);
+}
+const gps = document.createElement('button');
+gps.textContent = 'starta från gps';
+gps.hidden = true;
+gps.onclick = () => {
+  gps.blur();
+  navigator.geolocation.getCurrentPosition(
+    // Avrundas till ~1 km innan den lämnar webbläsaren.
+    p => post('/api/origin', { lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2) }).catch(() => {}),
+    () => { gps.textContent = 'ingen gps'; });
+};
+$('cams').append(gps);
+
+function setCamera(name) {
+  if (!views[name]) return;
+  cam = name;
+  store.set('cam', name);
+  for (const n in camButtons) camButtons[n].setAttribute('aria-pressed', n === name);
+}
+setCamera(cam);
+function resetCamera() { Object.assign(views[cam], CAMERAS[cam]); store.set('cam:' + cam, null); }
+
+const pointers = new Map();
+let pinch = 0;
+const zoom = f => { views[cam].dist = Math.min(40000, Math.max(0.01, views[cam].dist * f)); };
+const saveCam = () => store.set('cam:' + cam, views[cam]);
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, e); pinch = 0; });
+canvas.addEventListener('pointermove', e => {
+  const last = pointers.get(e.pointerId);
+  if (!last) return;
+  pointers.set(e.pointerId, e);
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (pinch) zoom(pinch / d);
+    pinch = d;
+    return;
+  }
+  const c = views[cam];
+  c.yaw -= (e.clientX - last.clientX) * 0.25;
+  c.pitch = Math.min(89.5, Math.max(c.dist < 0.1 ? -60 : 1, c.pitch + (e.clientY - last.clientY) * 0.25));
+});
+for (const ev of ['pointerup', 'pointercancel'])
+  canvas.addEventListener(ev, e => { pointers.delete(e.pointerId); pinch = 0; saveCam(); });
+canvas.addEventListener('dblclick', resetCamera);
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0015)); saveCam(); }, { passive: false });
+
+const head = V(), up = V(), fwd = V(), back = V();
+function updateCamera(dt) {
+  const to = views[cam], k = 1 - Math.exp(-dt * 5);
+  now.yaw += (((to.yaw - now.yaw) % 360 + 540) % 360 - 180) * k;
+  now.pitch += (to.pitch - now.pitch) * k;
+  now.lift += (to.lift - now.lift) * k;
+  now.dist *= (to.dist / now.dist) ** k;
+
+  pointAt(me, me.th, me.alt, head);
+  up.copy(head).normalize();
+  fwd.copy(me.p0).multiplyScalar(-Math.sin(me.th)).addScaledVector(me.d0, Math.cos(me.th));
+  const y = now.yaw * rad, p = now.pitch * rad;
+  back.copy(fwd).multiplyScalar(-Math.cos(y)).addScaledVector(me.right, Math.sin(y)); // vågrätt från dig till kameran
+  head.addScaledVector(up, now.lift);
+  camera.position.copy(head)
+    .addScaledVector(back, now.dist * Math.cos(p)).addScaledVector(up, now.dist * Math.sin(p));
+  camera.up.copy(up).multiplyScalar(Math.cos(p)).addScaledVector(back, -Math.sin(p));
+  camera.lookAt(head);
+
+  const height = Math.max(0.001, camera.position.length() - R), h = height / R;
+  camera.near = Math.min(500, Math.max(0.002, Math.min(height, now.dist + now.lift) * 0.1));
+  camera.far = height + 2 * R + 200;
+  camera.updateProjectionMatrix();
+  shared.camDir.value.copy(camera.position).normalize();
+  shared.camHorizon.value = Math.atan(Math.sqrt(h * (2 + h)));
+}
+
+// ============================================================ LOOP
+const fmt = (n, d = 0) => n.toLocaleString('sv-SE', { minimumFractionDigits: d, maximumFractionDigits: d });
+let last = performance.now();
+
+function loop(time) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.25, Math.max(0, (time - last) / 1000));
+  last = time;
+  if (!me) return;
+  frame++;
+
+  if (live && performance.now() - lastTick < 3000) {
+    const k = 1 - Math.exp(-dt * 3);
+    for (const t of travellers.values()) {
+      if (!t.on) continue;
+      step(t, dt);
+      const a = t.dth * k, b = t.dalt * k;
+      t.th += a; t.dth -= a;
+      t.alt = Math.min(MAX_ALT, Math.max(0, t.alt + b)); t.dalt -= b;
+    }
+  }
+  updateCamera(dt);
+  updateGrid();
+  for (const t of travellers.values()) updateTrail(t);
+  renderer.render(scene, camera);
+
+  if (frame % 6 === 0) {
+    let online = 0;
+    for (const t of travellers.values()) if (t.on) online++;
+    const c = views[cam];
+    $('info').textContent = (live
+      ? `${fmt(me.alt)} m ö.h.\n${fmt(me.th * R, 1)} km\n${online} online`
+      : 'ansluter …')
+      + `\n\n${cam}\nyaw ${fmt(((c.yaw % 360) + 360) % 360)}° pitch ${fmt(c.pitch)}°\navstånd ${fmt(c.dist, c.dist < 10 ? 2 : 0)} km`;
+    gps.hidden = !(live && navigator.geolocation && me.th < 0.02);
+  }
+}
+
+// Rita direkt från localStorage, servern tar över när den svarar.
+const saved = store.get('me');
+if (saved) setMe(addTraveller({ ...saved, on: false, k: null }));
+connect();
+requestAnimationFrame(loop);
