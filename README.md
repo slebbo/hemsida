@@ -26,7 +26,7 @@ location / {
 
 - `public/app.js` – allt i webbläsaren. Kameror, spårbredd och nät justeras överst i filen.
 - `hub.go` – resenärer, fysik och utskick (SSE).
-- `store.go` – Postgres. `geo.go` – IP till plats.
+- `store.go` – MariaDB/MySQL. `geo.go` – IP till plats.
 
 ## Gubbar
 
