@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS travellers (
 	created timestamptz NOT NULL DEFAULT now(),
 	seen    timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS travellers_ip   ON travellers (ip_hash, seen DESC);
+CREATE INDEX IF NOT EXISTS travellers_ip   ON travellers (ip_hash, n);
 CREATE INDEX IF NOT EXISTS travellers_seen ON travellers (seen DESC);
 CREATE TABLE IF NOT EXISTS points (
 	traveller bigint NOT NULL REFERENCES travellers ON DELETE CASCADE,
@@ -124,18 +124,10 @@ func (s *Store) byToken(token string) (*Traveller, error) {
 	return first(s.load(`WHERE token = $1`, token))
 }
 
-// byIP ger senaste spåret från IP:n (om inte någon därifrån redan är inne) och hur många som finns.
-func (s *Store) byIP(hash string, busy bool) (t *Traveller, n int, err error) {
-	if s == nil {
-		return nil, 0, nil
-	}
-	if !busy {
-		if t, err = first(s.load(`WHERE ip_hash = $1 ORDER BY seen DESC LIMIT 1`, hash)); t != nil || err != nil {
-			return t, 0, err
-		}
-	}
-	err = s.db.QueryRow(`SELECT count(*) FROM travellers WHERE ip_hash = $1`, hash).Scan(&n)
-	return nil, n, err
+// nextN ger nästa lediga löpnummer för en IP.
+func (s *Store) nextN(hash string) (n int, err error) {
+	err = s.db.QueryRow(`SELECT coalesce(max(n) + 1, 0) FROM travellers WHERE ip_hash = $1`, hash).Scan(&n)
+	return
 }
 
 func first(ts []*Traveller, err error) (*Traveller, error) {

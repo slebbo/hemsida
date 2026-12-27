@@ -65,6 +65,7 @@ type client struct {
 type Hub struct {
 	mu      sync.Mutex
 	saveMu  sync.Mutex
+	joinMu  sync.Mutex
 	store   *Store
 	geo     *Geo
 	salt    []byte
@@ -207,7 +208,7 @@ func (h *Hub) hashIP(ip net.IP) (string, []byte) {
 
 // create ger en ny resenär där allt utom platsen är sått ur IP-adressen.
 func (h *Hub) create(ip net.IP, hash string, seed []byte, n int) *Traveller {
-	// Fler enheter bakom samma IP får samma färg men egen riktning och plats.
+	// Löpnumret n gör att nästa besökare från samma IP får egen färg, riktning och plats.
 	s := sha256.Sum256(append(append([]byte(nil), seed...), byte(n), byte(n>>8)))
 	unit := func(b []byte, i int) float64 { return float64(binary.BigEndian.Uint32(b[i:])) / (1 << 32) }
 
@@ -225,29 +226,31 @@ func (h *Hub) create(ip net.IP, hash string, seed []byte, n int) *Traveller {
 	return &Traveller{
 		Token: hex.EncodeToString(token), IPHash: hash, N: n,
 		Lat: round(math.Max(-90, math.Min(90, lat)), 1e5), Lon: round(lon, 1e5),
-		Hdg: round(360*unit(s[:], 8), 100), Hue: math.Floor(360 * unit(seed, 20)),
+		Hdg: round(360*unit(s[:], 8), 100), Hue: math.Floor(360 * unit(s[:], 20)),
 		Seen: time.Now(),
 	}
 }
 
-func (h *Hub) latestOffline(hash string) (best *Traveller, online int) {
+// sameIP ger antal inne just nu från en IP och nästa lediga löpnummer bland spåren i minnet.
+func (h *Hub) sameIP(hash string) (online, next int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for _, t := range h.byToken {
 		if t.IPHash != hash {
 			continue
 		}
 		if t.conns > 0 {
 			online++
-		} else if best == nil || t.Seen.After(best.Seen) {
-			best = t
+		}
+		if t.N >= next {
+			next = t.N + 1
 		}
 	}
 	return
 }
 
 func (h *Hub) join(token string, ip net.IP) (*client, []byte, error) {
-	hash, seed := h.hashIP(ip)
-
-	// 1. känd token  2. senaste lediga spåret från samma IP  3. nytt spår
+	// Känd token (från localStorage) fortsätter sitt spår, alla andra får ett nytt.
 	h.mu.Lock()
 	t := h.byToken[token]
 	h.mu.Unlock()
@@ -258,29 +261,24 @@ func (h *Hub) join(token string, ip net.IP) (*client, []byte, error) {
 		}
 	}
 	if t == nil {
-		h.mu.Lock()
-		best, online := h.latestOffline(hash)
-		h.mu.Unlock()
+		// En i taget, så att två nya från samma IP inte får samma löpnummer.
+		h.joinMu.Lock()
+		defer h.joinMu.Unlock()
+		hash, seed := h.hashIP(ip)
+		online, n := h.sameIP(hash)
 		if online >= maxPerIP {
 			return nil, nil, errors.New("för många från samma IP")
 		}
-		t = best
-		if t == nil {
-			var n int
-			if t, n, err = h.store.byIP(hash, online > 0); err != nil {
+		if h.store != nil {
+			if n, err = h.store.nextN(hash); err != nil {
 				return nil, nil, err
 			}
-			if t == nil {
-				if h.store == nil {
-					n = online
-				}
-				t = h.create(ip, hash, seed, n)
-				t.keys = []Key{{0, 0}}
-				if h.store != nil {
-					if err = h.store.insert(t); err != nil {
-						return nil, nil, err
-					}
-				}
+		}
+		t = h.create(ip, hash, seed, n)
+		t.keys = []Key{{0, 0}}
+		if h.store != nil {
+			if err = h.store.insert(t); err != nil {
+				return nil, nil, err
 			}
 		}
 	}
