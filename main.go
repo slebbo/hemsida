@@ -67,7 +67,8 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	http.HandleFunc("/api/stream", hub.handleStream)
-	http.HandleFunc("/api/up", hub.handleUp)
+	http.HandleFunc("/api/input", hub.handleInput)
+	http.HandleFunc("/api/up", hub.handleInput) // flikar som var öppna före svängarna
 	http.HandleFunc("/api/origin", hub.handleOrigin)
 	http.HandleFunc("/api/mine", hub.handleMine)
 
@@ -182,16 +183,22 @@ func readBody(w http.ResponseWriter, r *http.Request, v interface{}) bool {
 	return true
 }
 
-func (h *Hub) handleUp(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) handleInput(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Token string
 		Up    bool
-		Seq   int64 // tidsstämpel, så att omkastade anrop inte lämnar knappen intryckt
+		Turn  int     // -1, 0, 1
+		Th    float64 // var klienten var när den svängde
+		Seq   int64   // tidsstämpel, så att omkastade anrop inte lämnar knappen intryckt
 	}
 	if !readBody(w, r, &b) {
 		return
 	}
-	h.setUp(b.Token, b.Up, b.Seq)
+	if b.Turn < -1 || b.Turn > 1 {
+		http.Error(w, "ogiltig sväng", http.StatusBadRequest)
+		return
+	}
+	h.setInput(b.Token, b.Up, b.Turn, b.Th, b.Seq)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -14,9 +14,8 @@ import (
 	"time"
 )
 
-// Rörelsen är nästan helt bestämd: alla följer en storcirkel från sin startpunkt
-// med konstant fart. Ett spår är därför bara höjden som funktion av vinkeln (th),
-// och vi behöver bara spara brytpunkter ("keys") där höjdkurvan ändras.
+// Alla åker med konstant fart. Ett spår är därför två kurvor över åkt vinkel (th): höjden,
+// där vi sparar brytpunkter ("keys"), och svängarna, där vi sparar bågar ("segs", se path.go).
 //
 // Fysiken speglas i public/app.js (step). Ändra på båda ställena.
 const (
@@ -47,15 +46,17 @@ type Traveller struct {
 	Th, Alt, V    float64
 	Seen          time.Time
 
-	keys    []Key
-	pending []Key // ännu inte i databasen
-	wipe    bool  // radera gamla brytpunkter före nästa sparning
-	dirty   bool
-	up      bool
-	want    bool
-	seq     int64
-	fall    float64
-	conns   int
+	keys        []Key
+	segs        []Seg
+	pending     []Key // ännu inte i databasen
+	pendingSegs []Seg
+	wipe        bool // radera det gamla spåret före nästa sparning
+	dirty       bool
+	up          bool
+	want        bool
+	seq         int64
+	fall        float64
+	conns       int
 }
 
 type client struct {
@@ -74,6 +75,7 @@ type Hub struct {
 	clients map[*client]bool
 	nextID  int64
 	newKeys [][3]float64
+	newSegs [][6]float64
 	changed bool
 }
 
@@ -178,8 +180,8 @@ func (h *Hub) broadcastTick() {
 			states = append(states, [5]float64{float64(t.ID), round(t.Th, 1e7), round(t.Alt, 1), round(t.V, 10), up})
 		}
 	}
-	h.broadcast(event("tick", map[string]interface{}{"t": states, "k": h.newKeys}))
-	h.newKeys, h.changed = nil, false
+	h.broadcast(event("tick", map[string]interface{}{"t": states, "k": h.newKeys, "s": h.newSegs}))
+	h.newKeys, h.newSegs, h.changed = nil, nil, false
 }
 
 func (h *Hub) broadcast(msg []byte) {
@@ -288,7 +290,7 @@ func (h *Hub) join(token string, tokens []string, ip net.IP) (*client, []byte, e
 			}
 		}
 		t = h.create(ip, hash, seed, n)
-		t.keys = []Key{{0, 0}}
+		t.keys, t.segs = []Key{{0, 0}}, []Seg{t.start()}
 		if h.store != nil {
 			if err = h.store.insert(t); err != nil {
 				return nil, nil, err
@@ -362,6 +364,7 @@ func (h *Hub) leave(c *client) {
 	c.t.conns--
 	if c.t.conns == 0 {
 		c.t.want = false
+		h.steer(c.t, 0, c.t.Th)
 		h.broadcast(event("leave", map[string]interface{}{"id": c.t.ID, "th": c.t.Th, "alt": c.t.Alt}))
 	}
 }
@@ -382,11 +385,12 @@ func (h *Hub) evict() {
 	}
 }
 
-func (h *Hub) setUp(token string, up bool, seq int64) {
+func (h *Hub) setInput(token string, up bool, turn int, th float64, seq int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if t := h.byToken[token]; t != nil && t.conns > 0 && seq > t.seq {
 		t.want, t.seq = up, seq
+		h.steer(t, turn, th)
 	}
 }
 
@@ -401,6 +405,7 @@ func (h *Hub) setOrigin(token string, lat, lon float64) bool {
 	t.Lat, t.Lon = round(lat, 100), round(lon, 100)
 	t.Th, t.Alt, t.V, t.up = 0, 0, 0, false
 	t.keys, t.pending, t.wipe, t.dirty = []Key{{0, 0}}, []Key{{0, 0}}, true, true
+	t.segs, t.pendingSegs = []Seg{t.start()}, nil
 	h.broadcastTick() // töm brytpunkter från det gamla spåret först
 	h.broadcast(event("join", view(t)))
 	return true
@@ -421,7 +426,7 @@ func (h *Hub) flush() {
 	for _, t := range h.byToken {
 		if t.dirty {
 			live, copies = append(live, t), append(copies, *t)
-			t.pending, t.wipe, t.dirty = nil, false, false
+			t.pending, t.pendingSegs, t.wipe, t.dirty = nil, nil, false, false
 		}
 	}
 	h.mu.Unlock()
@@ -433,6 +438,7 @@ func (h *Hub) flush() {
 			t := live[i]
 			if !t.wipe { // annars är det gamla ändå på väg bort
 				t.pending = append(copies[i].pending, t.pending...)
+				t.pendingSegs = append(copies[i].pendingSegs, t.pendingSegs...)
 				t.wipe = copies[i].wipe
 			}
 			t.dirty = true
@@ -447,9 +453,13 @@ func view(t *Traveller) map[string]interface{} {
 	for _, k := range t.keys {
 		keys = append(keys, round(k.Th, 1e7), round(k.Alt, 1))
 	}
+	segs := make([]float64, 0, len(t.segs)*5)
+	for _, s := range t.segs {
+		segs = append(segs, s.Th, float64(s.Turn), s.Lat, s.Lon, s.Hdg)
+	}
 	return map[string]interface{}{
 		"id": t.ID, "lat": t.Lat, "lon": t.Lon, "hdg": t.Hdg, "hue": t.Hue,
-		"th": t.Th, "alt": t.Alt, "v": t.V, "up": t.up, "on": t.conns > 0, "k": keys,
+		"th": t.Th, "alt": t.Alt, "v": t.V, "up": t.up, "on": t.conns > 0, "k": keys, "s": segs,
 	}
 }
 

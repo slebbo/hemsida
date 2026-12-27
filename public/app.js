@@ -33,6 +33,8 @@ const GRID = {
 // ============================================================ FYSIK (samma som hub.go)
 const R = 6371;
 const OMEGA = 2 * Math.PI / 86400, G = 9.81, CLIMB = 500, MAX_ALT = 51880;
+const KAPPA = 15 * Math.PI / 180 / OMEGA; // 15 grader per sekund (path.go)
+const MIN_SEG = 0.05 * OMEGA;
 
 function step(t, dt) {
   t.th += OMEGA * dt;
@@ -196,7 +198,8 @@ function updateGrid() {
 }
 
 // ============================================================ SPÅR
-// Ett spår är höjd som funktion av vinkel längs storcirkeln. Färdiga bitar ligger i ett
+// Ett spår är en väg av cirkelbågar (segs) och en höjdkurva (k), båda över åkt vinkel (th).
+// Färdiga bitar ligger i ett
 // binärt träd med samma LOD-idé som globen, och spetsen byggs om varje bildruta.
 const PIECE = 0.025, LEVELS = 8, SAMPLES = 32; // PIECE i radianer ≈ 160 km
 
@@ -218,9 +221,57 @@ const trailFragment = `
 const travellers = new Map();
 let me = null;
 
+// En båge: konstant sväng från en startpunkt. Att åka framåt och svänga samtidigt är en
+// rotation kring en fast axel, så allt går att räkna ut exakt (se path.go).
+function makeSeg(th, turn, lat, lon, hdg) {
+  const la = lat * rad, lo = lon * rad, h = hdg * rad;
+  // y pekar mot nordpolen
+  const p = V(Math.cos(la) * Math.sin(lo), Math.sin(la), Math.cos(la) * Math.cos(lo));
+  const north = V(-Math.sin(la) * Math.sin(lo), Math.cos(la), -Math.sin(la) * Math.cos(lo));
+  const f = north.multiplyScalar(Math.cos(h)).addScaledVector(V(Math.cos(lo), 0, -Math.sin(lo)), Math.sin(h));
+  return finishSeg(th, turn, p, f, [th, turn, lat, lon, hdg]);
+}
+function finishSeg(th, turn, p, f, raw) {
+  const axis = V().crossVectors(f, p).addScaledVector(p, KAPPA * turn).negate(), w = axis.length();
+  return { th, turn, p, f, raw, w, axis: axis.divideScalar(w) };
+}
+
+function segAt(t, th) {
+  let lo = 0, hi = t.segs.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t.segs[m].th <= th) lo = m; else hi = m - 1; }
+  return lo;
+}
+
+// Plats (enhetsvektor), framåt och höger.
+const newPose = () => ({ p: V(), f: V(), r: V() });
+function poseAt(t, th, out) {
+  const s = t.segs[segAt(t, th)], a = s.w * (th - s.th);
+  out.p.copy(s.p).applyAxisAngle(s.axis, a);
+  out.f.copy(s.f).applyAxisAngle(s.axis, a);
+  out.r.crossVectors(out.f, out.p);
+  return out;
+}
+const tmpPose = newPose();
 function pointAt(t, th, altM, out = V()) {
-  return out.copy(t.p0).multiplyScalar(Math.cos(th)).addScaledVector(t.d0, Math.sin(th))
-    .multiplyScalar(R + altM / 1000);
+  return out.copy(poseAt(t, th, tmpPose).p).multiplyScalar(R + altM / 1000);
+}
+const firstTh = t => Math.max(t.k[0], t.segs[0].th);
+
+// Servern bekräftar en båge. Egna svängar har vi redan ritat (segs efter t.sure), och de
+// stämmer nästan alltid exakt. Annars gäller serverns, och resten räknas om.
+function confirmSeg(t, raw) {
+  const mine = t.segs.splice(t.sure);
+  t.segs.push(makeSeg(...raw));
+  t.sure++;
+  const i = mine.findIndex(s => s.turn === raw[1]);
+  if (i >= 0) for (const s of mine.slice(i + 1)) guessSeg(t, s.turn, s.th);
+  t.stale = true;
+}
+function guessSeg(t, turn, at) {
+  const last = t.segs[t.segs.length - 1];
+  const th = Math.max(Math.round(at * 1e9) / 1e9, last.th + MIN_SEG);
+  const a = last.w * (th - last.th);
+  t.segs.push(finishSeg(th, turn, last.p.clone().applyAxisAngle(last.axis, a), last.f.clone().applyAxisAngle(last.axis, a)));
 }
 
 // Sista brytpunkten med vinkel <= th.
@@ -239,13 +290,22 @@ function altAt(t, th) {
 }
 
 function buildTube(t, from, to, step, withKeys, mesh) {
-  const ths = [];
-  let i = (keyBefore(t, from) + 1) * 2;
-  for (let th = from; ; th = Math.min(th + step, to)) {
-    if (withKeys) for (; i < t.k.length && t.k[i] < th; i += 2) if (t.k[i] > from) ths.push(t.k[i]);
-    ths.push(th);
-    if (th >= to) break;
+  let ths = [from, to];
+  for (let th = from + step; th < to; th += step) ths.push(th);
+  if (withKeys) {
+    for (let i = keyBefore(t, from) * 2; i < t.k.length && t.k[i] < to; i += 2) if (t.k[i] > from) ths.push(t.k[i]);
+    for (let i = segAt(t, from); i < t.segs.length && t.segs[i].th < to; i++) {
+      const s = t.segs[i], end = Math.min(to, t.segs[i + 1]?.th ?? to);
+      if (s.th > from) ths.push(s.th);
+      // Tätare punkter i svängar, var femte grad. Räknat från bågens start så att de ligger still.
+      if (s.turn && step <= PIECE / SAMPLES) {
+        const d = 5 * rad / KAPPA;
+        for (let j = Math.max(1, Math.ceil((from - s.th) / d)); s.th + j * d < end; j++) if (s.th + j * d > from) ths.push(s.th + j * d);
+      }
+    }
   }
+  ths.sort((a, b) => a - b);
+  ths = ths.filter((th, i) => i === 0 || th > ths[i - 1]);
   const n = ths.length;
   let geo = mesh?.geometry;
   if (!geo || geo.attributes.alt.count < n * 4) {
@@ -269,16 +329,16 @@ function buildTube(t, from, to, step, withKeys, mesh) {
   }
   mesh.geometry = geo;
   const { position: P, side: S, top: T, alt: A, shade: L } = geo.attributes;
-  const anchor = pointAt(t, to, altAt(t, to), mesh.position), p = V(), u = V();
+  const anchor = pointAt(t, to, altAt(t, to), mesh.position), p = V(), u = V(), pose = newPose();
   let reach = 0;
   for (let s = 0; s < n; s++) {
     const alt = altAt(t, ths[s]);
-    pointAt(t, ths[s], alt, p);
-    u.copy(p).normalize();
-    p.sub(anchor);
+    poseAt(t, ths[s], pose);
+    u.copy(pose.p);
+    p.copy(u).multiplyScalar(R + alt / 1000).sub(anchor);
     reach = Math.max(reach, p.length());
     for (let c = 0; c < 4; c++) { // höger, upp, vänster, ner
-      const v = s * 4 + c, d = c & 1 ? u : t.right, sign = c < 2 ? 1 : -1;
+      const v = s * 4 + c, d = c & 1 ? u : pose.r, sign = c < 2 ? 1 : -1;
       P.setXYZ(v, p.x, p.y, p.z);
       S.setXYZ(v, d.x * sign, d.y * sign, d.z * sign);
       T.setX(v, c & 1);
@@ -294,8 +354,8 @@ function buildTube(t, from, to, step, withKeys, mesh) {
 }
 
 function drawPiece(t, level, i, limit) {
-  const len = PIECE * 2 ** level, from = Math.max(i * len, t.k[0]), to = (i + 1) * len;
-  if (i * len >= limit * PIECE - 1e-9 || to <= t.k[0]) return;
+  const len = PIECE * 2 ** level, from = Math.max(i * len, firstTh(t)), to = (i + 1) * len;
+  if (i * len >= limit * PIECE - 1e-9 || to <= firstTh(t)) return;
   if (level > 0) {
     const mid = pointAt(t, (i + .5) * len, 0);
     const near = camera.position.distanceTo(mid) - Math.min(len / 2, 2) * R;
@@ -322,7 +382,7 @@ function updateTrail(t) {
   }
   const far = t.tip && camera.position.distanceTo(t.tip.position) > 500;
   if (!t.tip || (t.on && (!far || frame % 15 === 0)) || t.stale) {
-    const from = Math.max(limit * PIECE, t.k[0]);
+    const from = Math.max(limit * PIECE, firstTh(t));
     t.tip = buildTube(t, from, Math.max(t.th, from + 1e-9), PIECE / SAMPLES, true, t.tip);
     t.stale = false;
   }
@@ -343,13 +403,11 @@ function addTraveller(d) {
   removeTraveller(d.id);
   const t = { ...d, up: !!d.up, pieces: new Map(), tip: null, dth: 0, dalt: 0 };
   if (!t.k?.length) t.k = [t.th, t.alt];
-  const la = d.lat * rad, lo = d.lon * rad, h = d.hdg * rad;
-  // y pekar mot nordpolen
-  t.p0 = V(Math.cos(la) * Math.sin(lo), Math.sin(la), Math.cos(la) * Math.cos(lo));
-  const north = V(-Math.sin(la) * Math.sin(lo), Math.cos(la), -Math.sin(la) * Math.cos(lo));
-  const east = V(Math.cos(lo), 0, -Math.sin(lo));
-  t.d0 = north.multiplyScalar(Math.cos(h)).addScaledVector(east, Math.sin(h));
-  t.right = V().crossVectors(t.d0, t.p0).normalize();
+  const s = d.s || [0, 0, d.lat, d.lon, d.hdg];
+  t.segs = [];
+  for (let i = 0; i < s.length; i += 5) t.segs.push(makeSeg(...s.slice(i, i + 5)));
+  t.sure = t.segs.length;
+  delete t.s;
   t.css = `hsl(${d.hue} 90% 60%)`;
   t.material = new THREE.ShaderMaterial({
     transparent: true, side: THREE.DoubleSide,
@@ -394,7 +452,7 @@ function connect() {
     live = true;
     lastTick = performance.now();
     if (chosen && chosen !== token) choose(null); // servern kände inte igen den
-    sendUp();
+    sendInput();
     loadMine();
   });
   es.addEventListener('join', e => {
@@ -409,6 +467,7 @@ function connect() {
     const d = JSON.parse(e.data);
     lastTick = performance.now();
     for (const [id, th, alt] of d.k || []) travellers.get(id)?.k.push(th, alt);
+    for (const [id, ...raw] of d.s || []) { const t = travellers.get(id); if (t) confirmSeg(t, raw); }
     for (const [id, th, alt, v, up] of d.t) {
       const t = travellers.get(id);
       if (!t) continue;
@@ -432,8 +491,10 @@ function disconnect() {
 
 function saveLocal() {
   if (!me) return;
-  const { id, lat, lon, hdg, hue, th, alt, v } = me;
-  store.set('me', { id, lat, lon, hdg, hue, th, alt, v });
+  const { id, hue, th, alt, v } = me;
+  let i = segAt(me, th);
+  while (!me.segs[i].raw) i--;
+  store.set('me', { id, hue, th, alt, v, s: me.segs[i].raw });
 }
 
 function post(path, body) {
@@ -442,37 +503,55 @@ function post(path, body) {
 
 // Bara den som tittar åker: byt flik och spåret stannar.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { press(false); clearTimeout(retry); disconnect(); } else connect();
+  if (document.hidden) { letGo(); clearTimeout(retry); disconnect(); } else connect();
 });
 addEventListener('pagehide', saveLocal);
 addEventListener('pageshow', e => { if (e.persisted) { disconnect(); connect(); } });
 setInterval(saveLocal, 5000);
 
 // ============================================================ KONTROLLER
-let holding = false, seq = 0;
+// Pilarna gäller det man ser: tittar kameran bakåt är höger på skärmen gubbens vänster.
+const SCREEN_STEERING = true;
+const held = { up: false, left: false, right: false };
+let turn = 0, seq = 0;
 
-function sendUp() {
-  if (!token) return;
+function sendInput() {
+  if (!token || !me) return;
   seq = Math.max(Date.now(), seq + 1);
-  post('/api/up', { up: holding, seq }).catch(() => {});
+  const last = me.segs[me.segs.length - 1];
+  if (last.turn !== turn) guessSeg(me, turn, me.th);
+  post('/api/input', { up: held.up, turn, th: me.segs[me.segs.length - 1].th, seq }).catch(() => {});
 }
-function press(on) {
-  if (holding === on) return;
-  holding = on;
-  $('up').classList.toggle('on', on);
-  if (me) { me.up = on; me.v = on ? CLIMB : 0; me.dalt = 0; }
-  if (live) sendUp();
+function press(what, on) {
+  if (held[what] === on) return;
+  held[what] = on;
+  $(what).classList.toggle('on', on);
+  if (what === 'up') {
+    if (me) { me.up = on; me.v = on ? CLIMB : 0; me.dalt = 0; }
+  } else {
+    const flip = SCREEN_STEERING && Math.cos(views[cam].yaw * rad) < -0.01 ? -1 : 1;
+    // Håller man båda går det rakt fram.
+    turn = (held.right - held.left) * flip;
+  }
+  if (live) sendInput();
 }
+function letGo() { for (const what in held) press(what, false); }
 
-$('up').addEventListener('pointerdown', e => { e.preventDefault(); $('up').setPointerCapture(e.pointerId); press(true); });
-for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('up').addEventListener(ev, () => press(false));
+const KEYS = {
+  Space: 'up', ArrowUp: 'up', KeyW: 'up',
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+};
+for (const what in held) {
+  const b = $(what);
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); press(what, true); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => press(what, false));
+}
 addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('blur', () => press(false));
+addEventListener('blur', letGo);
 
-const isUp = e => e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW';
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (isUp(e)) { e.preventDefault(); press(true); }
+  if (KEYS[e.code]) { e.preventDefault(); press(KEYS[e.code], true); }
   else if (e.key >= '1' && e.key <= '9') setCamera(Object.keys(CAMERAS)[e.key - 1]);
   else if (e.key === 'c') {
     const names = Object.keys(CAMERAS);
@@ -484,7 +563,7 @@ addEventListener('keydown', e => {
     store.set('width', shared.width.value);
   }
 });
-addEventListener('keyup', e => { if (isUp(e)) { e.preventDefault(); press(false); } });
+addEventListener('keyup', e => { if (KEYS[e.code]) { e.preventDefault(); press(KEYS[e.code], false); } });
 
 // ---------- kamera
 const views = {};
@@ -545,7 +624,7 @@ for (const ev of ['pointerup', 'pointercancel'])
 canvas.addEventListener('dblclick', resetCamera);
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0015)); saveCam(); }, { passive: false });
 
-const head = V(), up = V(), fwd = V(), back = V();
+const head = V(), up = V(), fwd = V(), back = V(), camPose = newPose();
 function updateCamera(dt) {
   const to = views[cam], k = 1 - Math.exp(-dt * 5);
   now.yaw += (((to.yaw - now.yaw) % 360 + 540) % 360 - 180) * k;
@@ -555,9 +634,10 @@ function updateCamera(dt) {
 
   pointAt(me, me.th, me.alt, head);
   up.copy(head).normalize();
-  fwd.copy(me.p0).multiplyScalar(-Math.sin(me.th)).addScaledVector(me.d0, Math.cos(me.th));
+  const pose = poseAt(me, me.th, camPose);
+  fwd.copy(pose.f);
   const y = now.yaw * rad, p = now.pitch * rad;
-  back.copy(fwd).multiplyScalar(-Math.cos(y)).addScaledVector(me.right, Math.sin(y)); // vågrätt från dig till kameran
+  back.copy(fwd).multiplyScalar(-Math.cos(y)).addScaledVector(pose.r, Math.sin(y)); // vågrätt från dig till kameran
   head.addScaledVector(up, now.lift);
   camera.position.copy(head)
     .addScaledVector(back, now.dist * Math.cos(p)).addScaledVector(up, now.dist * Math.sin(p));
@@ -608,7 +688,7 @@ $('mineToggle').onclick = () => { $('mineToggle').blur(); showMine($('mineList')
 function ride(next) {
   showMine(false);
   if (next === token) return;
-  press(false);
+  letGo();
   disconnect();
   choose(token = next);
   connect();

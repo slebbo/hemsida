@@ -28,6 +28,7 @@ location / {
 
 - `public/app.js` – allt i webbläsaren. Kameror, spårbredd och nät justeras överst i filen.
 - `hub.go` – resenärer, fysik och utskick (SSE).
+- `path.go` – svängar: var på globen man är.
 - `store.go` – MariaDB/MySQL. `geo.go` – IP till plats.
 
 ## Gubbar
@@ -37,7 +38,7 @@ väljer servern den som hör till IP:n, om man inte själv valt en annan i lista
 
 ## Tangenter
 
-Mellanslag/W/↑ stig · 1–6 eller C byt kamera · dra/scrolla justera kameran · 0 eller dubbelklick återställ · +/- spårbredd
+Mellanslag/W/↑ stig · A/D eller ←/→ sväng · 1–6 eller C byt kamera · dra/scrolla justera kameran · 0 eller dubbelklick återställ · +/- spårbredd
 
 `public/vendor/three-0.188.min.js` innehåller bara de delar av three.js som används. Behövs fler, bygg om den med
 `echo "export { BufferAttribute, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineSegments, LinearSRGBColorSpace, Mesh, PerspectiveCamera, Scene, ShaderMaterial, Sphere, Vector3, WebGLRenderer } from 'three'" | npx esbuild --bundle --minify --format=esm`.

@@ -38,6 +38,14 @@ var schema = []string{
 		PRIMARY KEY (traveller, th),
 		FOREIGN KEY (traveller) REFERENCES travellers (id) ON DELETE CASCADE
 	) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS turns (
+		traveller bigint NOT NULL,
+		th   double  NOT NULL,
+		turn tinyint NOT NULL,
+		lat double NOT NULL, lon double NOT NULL, hdg double NOT NULL,
+		PRIMARY KEY (traveller, th),
+		FOREIGN KEY (traveller) REFERENCES travellers (id) ON DELETE CASCADE
+	) ENGINE=InnoDB`,
 }
 
 // openStore tar en DSN: user:pass@tcp(127.0.0.1:3306)/databas
@@ -120,8 +128,31 @@ func (s *Store) load(where string, args ...interface{}) ([]*Traveller, error) {
 		if err := s.loadKeys(t); err != nil {
 			return nil, err
 		}
+		if err := s.loadSegs(t); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
+}
+
+func (s *Store) loadSegs(t *Traveller) error {
+	rows, err := s.db.Query(`SELECT th, turn, lat, lon, hdg FROM (
+		SELECT * FROM turns WHERE traveller = ? ORDER BY th DESC LIMIT ?) p ORDER BY th`, t.ID, maxSegs)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g Seg
+		if err := rows.Scan(&g.Th, &g.Turn, &g.Lat, &g.Lon, &g.Hdg); err != nil {
+			return err
+		}
+		t.segs = append(t.segs, g)
+	}
+	if len(t.segs) < maxSegs { // hela vägen är med, börja från starten
+		t.segs = append([]Seg{t.start()}, t.segs...)
+	}
+	return rows.Err()
 }
 
 func (s *Store) loadKeys(t *Traveller) error {
@@ -220,25 +251,42 @@ func (s *Store) save(t *Traveller) error {
 	}
 	defer tx.Rollback()
 	if t.wipe {
-		if _, err = tx.Exec(`DELETE FROM points WHERE traveller = ?`, t.ID); err != nil {
-			return err
+		for _, table := range []string{"points", "turns"} {
+			if _, err = tx.Exec(`DELETE FROM `+table+` WHERE traveller = ?`, t.ID); err != nil {
+				return err
+			}
 		}
 	}
-	for rest := t.pending; len(rest) > 0; {
-		batch := rest[:min(len(rest), 1000)]
-		rest = rest[len(batch):]
-		args := make([]interface{}, 0, len(batch)*3)
-		for _, k := range batch {
-			args = append(args, t.ID, k.Th, k.Alt)
-		}
-		marks := strings.TrimSuffix(strings.Repeat("(?, ?, ?), ", len(batch)), ", ")
-		if _, err = tx.Exec(`INSERT IGNORE INTO points (traveller, th, alt) VALUES `+marks, args...); err != nil {
-			return err
-		}
+	var points, turns []interface{}
+	for _, k := range t.pending {
+		points = append(points, t.ID, k.Th, k.Alt)
+	}
+	for _, g := range t.pendingSegs {
+		turns = append(turns, t.ID, g.Th, g.Turn, g.Lat, g.Lon, g.Hdg)
+	}
+	if err = insertRows(tx, `points (traveller, th, alt)`, 3, points); err != nil {
+		return err
+	}
+	if err = insertRows(tx, `turns (traveller, th, turn, lat, lon, hdg)`, 6, turns); err != nil {
+		return err
 	}
 	if _, err = tx.Exec(`UPDATE travellers SET lat=?, lon=?, th=?, alt=?, v=?, seen=? WHERE id=?`,
 		t.Lat, t.Lon, t.Th, t.Alt, t.V, t.Seen, t.ID); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// insertRows lägger in många rader per fråga. args är alla rader efter varandra.
+func insertRows(tx *sql.Tx, into string, cols int, args []interface{}) error {
+	row := "(" + strings.TrimSuffix(strings.Repeat("?, ", cols), ", ") + "), "
+	for len(args) > 0 {
+		n := min(len(args), 1000*cols)
+		marks := strings.TrimSuffix(strings.Repeat(row, n/cols), ", ")
+		if _, err := tx.Exec(`INSERT IGNORE INTO `+into+` VALUES `+marks, args[:n]...); err != nil {
+			return err
+		}
+		args = args[n:]
+	}
+	return nil
 }
