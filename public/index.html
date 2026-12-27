@@ -17,6 +17,12 @@
   #cams { top: 0; right: 0; display: flex; flex-direction: column; align-items: flex-end; }
   #lift { bottom: 0; left: 0; right: 0; display: flex; justify-content: center; pointer-events: none;
           padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+  #mine { bottom: 0; left: 0; display: flex; flex-direction: column; align-items: flex-start; pointer-events: none;
+          padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  #mine button { pointer-events: auto; padding: 5px 16px 5px 0; }
+  #mineList { display: flex; flex-direction: column; align-items: flex-start; max-height: 45vh; overflow-y: auto; pointer-events: auto; }
+  #mineList i { display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; }
+  #mineList button[aria-current=true] { color: #fff; }
   #credit { bottom: 0; right: 0; font-size: 10px; }
   #credit a { color: #666; }
   button { font: inherit; color: #999; background: none; border: 0; padding: 5px 0 5px 16px; cursor: pointer; }
@@ -26,13 +32,17 @@
   #up { pointer-events: auto; touch-action: none; width: 72px; height: 72px; padding: 0; border-radius: 50%;
         border: 1px solid #666; background: #000a; color: #ccc; font-size: 22px; }
   #up.on { border-color: var(--me, #fff); color: var(--me, #fff); }
-  [hidden] { display: none; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div class="hud" id="info">ansluter …</div>
 <div class="hud" id="cams"></div>
 <div class="hud" id="lift"><button id="up" aria-label="Håll in för att stiga" title="Håll in (eller mellanslag)">▲</button></div>
+<div class="hud" id="mine" hidden>
+  <div id="mineList" hidden></div>
+  <button id="mineToggle" aria-expanded="false" aria-controls="mineList"></button>
+</div>
 <div class="hud" id="credit"><a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></div>
 <script type="module" src="/app.js"></script>
 </body>

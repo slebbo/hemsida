@@ -131,6 +131,22 @@ func (s *Store) byTokensAndIP(tokens []string, hash string) (*Traveller, error) 
 	return first(s.load(`WHERE token = ANY($1) AND ip_hash = $2 ORDER BY seen DESC LIMIT 1`, pq.Array(tokens), hash))
 }
 
+func (s *Store) summaries(tokens []string) (list []summary, err error) {
+	rows, err := s.db.Query(`SELECT token, id, hue, th FROM travellers WHERE token = ANY($1)`, pq.Array(tokens))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var x summary
+		if err := rows.Scan(&x.Token, &x.ID, &x.Hue, &x.Th); err != nil {
+			return nil, err
+		}
+		list = append(list, x)
+	}
+	return list, rows.Err()
+}
+
 // nextN ger nästa lediga löpnummer för en IP.
 func (s *Store) nextN(hash string) (n int, err error) {
 	err = s.db.QueryRow(`SELECT coalesce(max(n) + 1, 0) FROM travellers WHERE ip_hash = $1`, hash).Scan(&n)

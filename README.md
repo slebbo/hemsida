@@ -28,6 +28,11 @@ location / {
 - `hub.go` – resenärer, fysik och utskick (SSE).
 - `store.go` – Postgres. `geo.go` – IP till plats.
 
+## Gubbar
+
+En webbläsare har en gubbe per IP den varit inne från. Nycklarna ligger i localStorage (`tokens`). Vid sidladdning
+väljer servern den som hör till IP:n, om man inte själv valt en annan i listan nere till vänster (gäller i fliken).
+
 ## Tangenter
 
 Mellanslag/W/↑ stig · 1–6 eller C byt kamera · dra/scrolla justera kameran · 0 eller dubbelklick återställ · +/- spårbredd

@@ -62,6 +62,7 @@ func main() {
 	http.HandleFunc("/api/stream", hub.handleStream)
 	http.HandleFunc("/api/up", hub.handleUp)
 	http.HandleFunc("/api/origin", hub.handleOrigin)
+	http.HandleFunc("/api/mine", hub.handleMine)
 
 	go func() {
 		sig := make(chan os.Signal, 1)
@@ -142,7 +143,7 @@ func readBody(w http.ResponseWriter, r *http.Request, v interface{}) bool {
 		http.Error(w, "POST", http.StatusMethodNotAllowed)
 		return false
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(v) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(v) != nil {
 		http.Error(w, "ogiltig json", http.StatusBadRequest)
 		return false
 	}
@@ -179,6 +180,26 @@ func (h *Hub) handleOrigin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleMine beskriver gubbarna som webbläsaren har nycklar till.
+func (h *Hub) handleMine(w http.ResponseWriter, r *http.Request) {
+	var b struct{ Tokens []string }
+	if !readBody(w, r, &b) {
+		return
+	}
+	if len(b.Tokens) > maxTokens {
+		b.Tokens = b.Tokens[:maxTokens]
+	}
+	list, err := h.mine(b.Tokens)
+	if err != nil {
+		log.Println("mine:", err)
+		http.Error(w, "försök igen", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(list)
 }
 
 func event(name string, v interface{}) []byte {

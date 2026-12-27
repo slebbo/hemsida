@@ -365,7 +365,14 @@ function addTraveller(d) {
 // laddas. Därefter behåller fliken sin gubbe (token), även om IP:n byts mitt i.
 const MAX_TOKENS = 50;
 const myTokens = () => store.get('tokens') || [];
-let es = null, token = null, live = false, retry = 0, lastTick = 0;
+// En gubbe man valt själv i listan gäller i fliken även efter omladdning.
+let chosen = null;
+try { chosen = sessionStorage.getItem('chosen'); } catch {}
+function choose(t) {
+  chosen = t;
+  try { t ? sessionStorage.setItem('chosen', t) : sessionStorage.removeItem('chosen'); } catch {}
+}
+let es = null, token = chosen, live = false, retry = 0, lastTick = 0;
 
 function setMe(t) {
   me = t;
@@ -386,7 +393,9 @@ function connect() {
     setMe(travellers.get(d.you));
     live = true;
     lastTick = performance.now();
+    if (chosen && chosen !== token) choose(null); // servern kände inte igen den
     sendUp();
+    loadMine();
   });
   es.addEventListener('join', e => {
     const t = addTraveller(JSON.parse(e.data));
@@ -561,6 +570,48 @@ function updateCamera(dt) {
   camera.updateProjectionMatrix();
   shared.camDir.value.copy(camera.position).normalize();
   shared.camHorizon.value = Math.atan(Math.sqrt(h * (2 + h)));
+}
+
+// ---------- mina gubbar
+let mine = [];
+
+async function loadMine() {
+  try {
+    const res = await post('/api/mine', { tokens: myTokens() });
+    if (!res.ok) return;
+    mine = (await res.json()).sort((a, b) => a.id - b.id);
+  } catch { return; }
+  drawMine();
+}
+
+function drawMine() {
+  $('mine').hidden = mine.length < 2;
+  $('mineToggle').textContent = `mina gubbar (${mine.length})`;
+  $('mineList').replaceChildren(...mine.map(m => {
+    const b = document.createElement('button'), dot = document.createElement('i');
+    const th = me?.id === m.id ? me.th : m.th;
+    dot.style.background = `hsl(${m.hue} 90% 60%)`;
+    b.append(dot, `#${m.id}  ${fmt(th * R)} km`);
+    b.setAttribute('aria-current', m.token === token);
+    b.onclick = () => { b.blur(); ride(m.token); };
+    return b;
+  }));
+}
+
+function showMine(on) {
+  $('mineList').hidden = !on;
+  $('mineToggle').setAttribute('aria-expanded', on);
+  if (on) { drawMine(); loadMine(); }
+}
+$('mineToggle').onclick = () => { $('mineToggle').blur(); showMine($('mineList').hidden); };
+
+function ride(next) {
+  showMine(false);
+  if (next === token) return;
+  press(false);
+  disconnect();
+  choose(token = next);
+  connect();
 }
 
 // ============================================================ LOOP

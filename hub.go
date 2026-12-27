@@ -326,6 +326,32 @@ func (h *Hub) join(token string, tokens []string, ip net.IP) (*client, []byte, e
 	return c, event("hello", map[string]interface{}{"you": t.ID, "token": t.Token, "all": all}), nil
 }
 
+type summary struct {
+	Token string  `json:"token"`
+	ID    int64   `json:"id"`
+	Hue   float64 `json:"hue"`
+	Th    float64 `json:"th"`
+}
+
+func (h *Hub) mine(tokens []string) ([]summary, error) {
+	list := []summary{}
+	var missing []string // inte i minnet, men kanske i databasen
+	h.mu.Lock()
+	for _, tok := range tokens {
+		if t := h.byToken[tok]; t != nil {
+			list = append(list, summary{t.Token, t.ID, t.Hue, t.Th})
+		} else {
+			missing = append(missing, tok)
+		}
+	}
+	h.mu.Unlock()
+	if h.store == nil || len(missing) == 0 {
+		return list, nil
+	}
+	rest, err := h.store.summaries(missing)
+	return append(list, rest...), err
+}
+
 func (h *Hub) leave(c *client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
