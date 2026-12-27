@@ -8,48 +8,90 @@
 <link rel="icon" href="data:,">
 <link rel="modulepreload" href="/vendor/three-0.188.min.js">
 <style>
+  :root { --me: #fff; --line: #333; --dim: #8c8c8c; --panel: #0c0c0cf2; }
+  * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  body { font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: #999;
+  body { font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #ddd;
          -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   canvas { position: fixed; inset: 0; touch-action: none; display: block; }
-  .hud { position: fixed; z-index: 1; padding: 16px; }
-  #info { top: 0; left: 0; pointer-events: none; white-space: pre; font-variant-numeric: tabular-nums; }
-  #cams { top: 0; right: 0; display: flex; flex-direction: column; align-items: flex-end; }
-  #lift { bottom: 0; left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 14px;
-          pointer-events: none; padding-bottom: calc(44px + env(safe-area-inset-bottom)); }
-  #mine { bottom: 0; left: 0; display: flex; flex-direction: column; align-items: flex-start; pointer-events: none;
-          padding-bottom: max(16px, env(safe-area-inset-bottom)); }
-  #mine button { pointer-events: auto; padding: 5px 16px 5px 0; }
-  #mineList { display: flex; flex-direction: column; align-items: flex-start; max-height: 45vh; overflow-y: auto; pointer-events: auto; background: #000c; }
-  #mine { z-index: 2; }
-  #mineList i { display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; }
-  #mineList button[aria-current=true] { color: #fff; }
-  #credit { bottom: 0; right: 0; font-size: 10px; }
-  #credit a { color: #666; }
-  button { font: inherit; color: #999; background: none; border: 0; padding: 5px 0 5px 16px; cursor: pointer; }
-  button:hover { color: #fff; }
-  button:focus-visible { outline: 1px solid #fff; outline-offset: 2px; }
-  #cams button[aria-pressed=true] { color: var(--me, #fff); }
-  #lift button { pointer-events: auto; touch-action: none; width: 60px; height: 60px; padding: 0; border-radius: 50%;
-        border: 1px solid #666; background: #000a; color: #ccc; font-size: 22px; }
-  #lift #up { width: 72px; height: 72px; }
-  #lift .on { border-color: var(--me, #fff); color: var(--me, #fff); }
+  svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6;
+        stroke-linecap: round; stroke-linejoin: round; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
+  button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--me); outline-offset: 2px; }
   [hidden] { display: none !important; }
+
+  #info { position: fixed; z-index: 1; pointer-events: none; font-variant-numeric: tabular-nums;
+          top: calc(14px + env(safe-area-inset-top)); left: calc(16px + env(safe-area-inset-left)); }
+  #info div { display: flex; align-items: center; gap: 8px; height: 24px; }
+  #info svg { width: 16px; height: 16px; color: var(--dim); }
+
+  #menus { position: fixed; z-index: 3; display: flex; gap: 8px;
+           top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); }
+  #menus > button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px;
+                    border: 1px solid var(--line); background: var(--panel); color: #bbb; }
+  #menus > button:hover, #menus > button[aria-expanded=true] { color: #fff; border-color: #777; }
+  #mineToggle svg { color: var(--me); }
+
+  .panel { position: fixed; z-index: 2; width: 248px; padding: 6px; border-radius: 14px;
+           border: 1px solid var(--line); background: var(--panel);
+           top: calc(64px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+           max-height: calc(100dvh - 210px); overflow-y: auto; }
+  .panel button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 0 10px;
+                  border-radius: 9px; color: #bbb; text-align: left; }
+  .panel button:hover { background: #1c1c1c; color: #fff; }
+  .panel [aria-current=true] { color: #fff; background: #1c1c1c; }
+  .panel [aria-current=true] svg { color: var(--me); }
+  .panel small { margin-left: auto; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .panel hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
+  .panel p { margin: 6px 10px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #camValues { white-space: nowrap; font-size: 11px; }
+  .panel p a { color: inherit; }
+  .panel label { display: block; padding: 8px 10px; color: #bbb; }
+  .panel input { display: block; width: 100%; height: 24px; margin: 4px 0 0; accent-color: var(--me); }
+  .dot { width: 12px; height: 12px; margin: 0 4px; border-radius: 50%; flex: none; }
+
+  #lift { position: fixed; z-index: 1; bottom: calc(28px + env(safe-area-inset-bottom)); left: 0; right: 0;
+          display: flex; justify-content: center; align-items: center; gap: 16px; pointer-events: none; }
+  #lift button { pointer-events: auto; touch-action: none; width: 60px; height: 60px; display: grid; place-items: center;
+                 border-radius: 50%; border: 1px solid #555; background: #000a; color: #ccc; }
+  #lift #up { width: 76px; height: 76px; }
+  #lift svg { width: 26px; height: 26px; }
+  #lift .on { border-color: var(--me); color: var(--me); background: #1c1c1c; }
 </style>
 </head>
 <body>
-<div class="hud" id="info">ansluter …</div>
-<div class="hud" id="cams"></div>
-<div class="hud" id="lift">
-  <button id="left" aria-label="Håll in för att svänga vänster" title="Håll in (eller ← / A)">◀&#xFE0E;</button>
-  <button id="up" aria-label="Håll in för att stiga" title="Håll in (eller mellanslag)">▲&#xFE0E;</button>
-  <button id="right" aria-label="Håll in för att svänga höger" title="Håll in (eller → / D)">▶&#xFE0E;</button>
+<div id="info">
+  <div title="Höjd över marken"><svg data-icon="height"></svg><span id="alt">ansluter …</span></div>
+  <div title="Åkt sträcka"><svg data-icon="route"></svg><span id="km">–</span></div>
+  <div title="Inne just nu"><svg data-icon="people"></svg><span id="online">–</span></div>
 </div>
-<div class="hud" id="mine" hidden>
-  <div id="mineList" hidden></div>
-  <button id="mineToggle" aria-expanded="false" aria-controls="mineList"></button>
+
+<div id="menus">
+  <button id="mineToggle" aria-controls="minePanel" aria-expanded="false" aria-label="Mina gubbar" title="Mina gubbar" hidden><svg data-icon="person"></svg></button>
+  <button id="camToggle" aria-controls="camPanel" aria-expanded="false" aria-label="Kamera" title="Kamera"><svg data-icon="camera"></svg></button>
+  <button id="setToggle" aria-controls="setPanel" aria-expanded="false" aria-label="Inställningar" title="Inställningar"><svg data-icon="sliders"></svg></button>
 </div>
-<div class="hud" id="credit"><a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></div>
+
+<div class="panel" id="minePanel" hidden></div>
+<div class="panel" id="camPanel" hidden>
+  <div id="cams"></div>
+  <hr>
+  <button id="camReset"><svg data-icon="reset"></svg>återställ vinkeln<small>0</small></button>
+  <p id="camValues"></p>
+</div>
+<div class="panel" id="setPanel" hidden>
+  <label>spårets bredd<input id="width" type="range" min="-2" max="2" step="0.05"></label>
+  <label>spårets tjocklek<input id="volume" type="range" min="0.05" max="2" step="0.05"></label>
+  <button id="gps" hidden><svg data-icon="gps"></svg><span>starta från gps</span></button>
+  <hr>
+  <p><a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></p>
+</div>
+
+<div id="lift">
+  <button id="left" aria-label="Håll in för att svänga vänster" title="Håll in (eller ← / A)"><svg data-icon="left"></svg></button>
+  <button id="up" aria-label="Håll in för att stiga" title="Håll in (eller mellanslag)"><svg data-icon="up"></svg></button>
+  <button id="right" aria-label="Håll in för att svänga höger" title="Håll in (eller → / D)"><svg data-icon="right"></svg></button>
+</div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

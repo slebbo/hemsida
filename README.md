@@ -34,7 +34,7 @@ location / {
 ## Gubbar
 
 En webbläsare har en gubbe per IP den varit inne från. Nycklarna ligger i localStorage (`tokens`). Vid sidladdning
-väljer servern den som hör till IP:n, om man inte själv valt en annan i listan nere till vänster (gäller i fliken).
+väljer servern den som hör till IP:n, om man inte själv valt en annan i menyn uppe till höger (gäller i fliken).
 
 ## Tangenter
 

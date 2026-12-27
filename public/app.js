@@ -51,6 +51,34 @@ function step(t, dt) {
 const $ = id => document.getElementById(id);
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const rad = Math.PI / 180;
+
+// Ikoner, 24x24. Kamerorna hittas på sitt namn i CAMERAS.
+const ICONS = {
+  'bakåt': 'M9 14 4 9l5-5M4 9h10a5.5 5.5 0 0 1 0 11h-3',
+  'följ': 'm6 12 6-6 6 6M6 19l6-6 6 6',
+  'snett ovanifrån': 'M18 5 7 16M7 8v8h8M4 21h16',
+  'fågel': 'M12 3v12M7 10l5 5 5-5M4 21h16',
+  'first-person': 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  'glob': 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18',
+  camera: 'M3 8h4l2-3h6l2 3h4v11H3zM15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',
+  person: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21c0-4 3.500-6 8-6s8 2 8 6',
+  people: 'M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 0 1 0 8M19 15.500c2 .8 3 2.500 3 5.500',
+  sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M17 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM11 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
+  height: 'M12 21V8M7 12l5-5 5 5M5 3h14',
+  route: 'M8 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM20 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM8 19h7a3.500 3.500 0 0 0 0-7H9a3.500 3.500 0 0 1 0-7h7',
+  reset: 'M4 4v5h5M4.500 9a8 8 0 1 1-.5 5',
+  gps: 'M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM12 2v5M12 17v5M2 12h5M17 12h5',
+  up: 'm5 15 7-7 7 7', left: 'm15 5-7 7 7 7', right: 'm9 5 7 7-7 7',
+};
+function icon(name, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')) {
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICONS[name] || ICONS.camera);
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(path);
+  return svg;
+}
+for (const svg of document.querySelectorAll('svg[data-icon]')) icon(svg.dataset.icon, svg);
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -68,7 +96,7 @@ const shared = {
   camHorizon: { value: 0 },        // vinkel till horisonten
   pixel: { value: 0.001 },         // km per pixel på 1 km avstånd
   width: { value: store.get('width') || TRAIL.width },
-  volume: { value: TRAIL.volume },
+  volume: { value: store.get('volume') ?? TRAIL.volume },
   minPixels: { value: TRAIL.minPixels },
 };
 
@@ -551,6 +579,8 @@ addEventListener('blur', letGo);
 
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape') return showMenu(null);
+  if (e.target.type === 'range' && e.code.startsWith('Arrow')) return;
   if (KEYS[e.code]) { e.preventDefault(); press(KEYS[e.code], true); }
   else if (e.key >= '1' && e.key <= '9') setCamera(Object.keys(CAMERAS)[e.key - 1]);
   else if (e.key === 'c') {
@@ -559,8 +589,7 @@ addEventListener('keydown', e => {
   }
   else if (e.key === '0') resetCamera();
   else if (e.key === '+' || e.key === '-') {
-    shared.width.value *= e.key === '+' ? 1.25 : 0.8;
-    store.set('width', shared.width.value);
+    setWidth(shared.width.value * (e.key === '+' ? 1.25 : 0.8));
   }
 });
 addEventListener('keyup', e => { if (KEYS[e.code]) { e.preventDefault(); press(KEYS[e.code], false); } });
@@ -572,30 +601,55 @@ let cam = store.get('cam');
 if (!views[cam]) cam = Object.keys(CAMERAS)[0];
 const now = { ...views[cam] };
 
-const camButtons = {};
-for (const name of Object.keys(CAMERAS)) {
-  const b = camButtons[name] = document.createElement('button');
-  b.textContent = name;
-  b.onclick = () => { setCamera(name); b.blur(); };
-  $('cams').append(b);
+// ---------- menyer
+const MENUS = { mineToggle: 'minePanel', camToggle: 'camPanel', setToggle: 'setPanel' };
+let openMenu = null;
+function showMenu(id) {
+  openMenu = id;
+  for (const m in MENUS) {
+    $(MENUS[m]).hidden = m !== id;
+    $(m).setAttribute('aria-expanded', m === id);
+  }
+  if (id === 'mineToggle') { drawMine(); loadMine(); }
 }
-const gps = document.createElement('button');
-gps.textContent = 'starta från gps';
-gps.hidden = true;
-gps.onclick = () => {
-  gps.blur();
+for (const m in MENUS) $(m).onclick = () => { $(m).blur(); showMenu(openMenu === m ? null : m); };
+canvas.addEventListener('pointerdown', () => showMenu(null));
+
+const camButtons = {};
+Object.keys(CAMERAS).forEach((name, i) => {
+  const b = camButtons[name] = document.createElement('button'), key = document.createElement('small');
+  key.textContent = i + 1;
+  b.append(icon(name), name, key);
+  b.onclick = () => { b.blur(); setCamera(name); };
+  $('cams').append(b);
+});
+$('camReset').onclick = () => { $('camReset').blur(); resetCamera(); };
+
+function setWidth(w) {
+  shared.width.value = w;
+  store.set('width', w);
+  $('width').value = Math.log2(w / TRAIL.width);
+}
+setWidth(shared.width.value);
+$('width').oninput = e => setWidth(TRAIL.width * 2 ** e.target.value);
+$('volume').value = shared.volume.value;
+$('volume').oninput = e => store.set('volume', shared.volume.value = +e.target.value);
+
+$('gps').onclick = () => {
+  $('gps').blur();
   navigator.geolocation.getCurrentPosition(
     // Avrundas till ~1 km innan den lämnar webbläsaren.
-    p => post('/api/origin', { lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2) }).catch(() => {}),
-    () => { gps.textContent = 'ingen gps'; });
+    p => post('/api/origin', { lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2) })
+      .then(() => showMenu(null), () => {}),
+    () => { $('gps').lastElementChild.textContent = 'ingen gps'; });
 };
-$('cams').append(gps);
 
 function setCamera(name) {
   if (!views[name]) return;
   cam = name;
   store.set('cam', name);
-  for (const n in camButtons) camButtons[n].setAttribute('aria-pressed', n === name);
+  for (const n in camButtons) camButtons[n].setAttribute('aria-current', n === name);
+  $('camToggle').replaceChildren(icon(name));
 }
 setCamera(cam);
 function resetCamera() { Object.assign(views[cam], CAMERAS[cam]); store.set('cam:' + cam, null); }
@@ -665,28 +719,21 @@ async function loadMine() {
 }
 
 function drawMine() {
-  $('mine').hidden = mine.length < 2;
-  $('mineToggle').textContent = `mina gubbar (${mine.length})`;
-  $('mineList').replaceChildren(...mine.map(m => {
-    const b = document.createElement('button'), dot = document.createElement('i');
-    const th = me?.id === m.id ? me.th : m.th;
+  $('mineToggle').hidden = mine.length < 2;
+  $('minePanel').replaceChildren(...mine.map(m => {
+    const b = document.createElement('button'), dot = document.createElement('span'), km = document.createElement('small');
+    dot.className = 'dot';
     dot.style.background = `hsl(${m.hue} 90% 60%)`;
-    b.append(dot, `#${m.id}  ${fmt(th * R)} km`);
+    km.textContent = `${fmt((me?.id === m.id ? me.th : m.th) * R)} km`;
+    b.append(dot, `gubbe ${m.id}`, km);
     b.setAttribute('aria-current', m.token === token);
     b.onclick = () => { b.blur(); ride(m.token); };
     return b;
   }));
 }
 
-function showMine(on) {
-  $('mineList').hidden = !on;
-  $('mineToggle').setAttribute('aria-expanded', on);
-  if (on) { drawMine(); loadMine(); }
-}
-$('mineToggle').onclick = () => { $('mineToggle').blur(); showMine($('mineList').hidden); };
-
 function ride(next) {
-  showMine(false);
+  showMenu(null);
   if (next === token) return;
   letGo();
   disconnect();
@@ -724,11 +771,12 @@ function loop(time) {
     let online = 0;
     for (const t of travellers.values()) if (t.on) online++;
     const c = views[cam];
-    $('info').textContent = (live
-      ? `${fmt(me.alt)} m ö.h.\n${fmt(me.th * R, 1)} km\n${online} online`
-      : 'ansluter …')
-      + `\n\n${cam}\nyaw ${fmt(((c.yaw % 360) + 360) % 360)}° pitch ${fmt(c.pitch)}°\navstånd ${fmt(c.dist, c.dist < 10 ? 2 : 0)} km`;
-    gps.hidden = !(live && navigator.geolocation && me.th < 0.02);
+    $('alt').textContent = live ? `${fmt(me.alt)} m` : 'ansluter …';
+    $('km').textContent = `${fmt(me.th * R, 1)} km`;
+    $('online').textContent = live ? `${online} online` : '–';
+    if (openMenu === 'camToggle') $('camValues').textContent =
+      `yaw ${fmt(((c.yaw % 360) + 360) % 360)}° pitch ${fmt(c.pitch)}° ${fmt(c.dist, c.dist < 10 ? 2 : 0)} km`;
+    $('gps').hidden = !(live && navigator.geolocation && me.th < 0.02);
   }
 }
 
