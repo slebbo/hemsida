@@ -34,8 +34,8 @@ const GRID = {
 
 const COAST = {
   color: 0xc8c8c8,
-  opacity: 0.8,
-  backOpacity: 0.13,
+  opacity: 0.55,
+  backOpacity: 0.09,
   detail: 1500, // km, så nära används den detaljerade kusten
 };
 
