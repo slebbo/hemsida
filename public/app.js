@@ -1,4 +1,4 @@
-import * as THREE from '/vendor/three-0.188.min.js';
+import * as THREE from '/vendor/three-0.188b.min.js';
 // Samma ?v= som app.js har fått av servern, så att texterna inte fastnar i en cache.
 const { TEXTS, DEFAULT_LANG } = await import('/i18n.js' + new URL(import.meta.url).search);
 
@@ -30,6 +30,13 @@ const GRID = {
   backOpacity: 0.09, // baksidan av jorden, genom marken
   maxLevel: 12,      // finaste rutorna: 12 ≈ 300 m, 13 ≈ 150 m ...
   detail: 1.5,       // högre = tätare nät längre bort
+};
+
+const COAST = {
+  color: 0xc8c8c8,
+  opacity: 0.8,
+  backOpacity: 0.13,
+  detail: 1500, // km, så nära används den detaljerade kusten
 };
 
 // ============================================================ FYSIK (samma som hub.go)
@@ -72,6 +79,7 @@ function translate() {
 function setLang(l) {
   lang = l;
   store.set('lang', l);
+  course = -1;
   translate();
   drawMine();
 }
@@ -164,26 +172,34 @@ function onSphere(face, u, v) { // u, v i 0..1
     .setLength(R);
 }
 
-const gridMaterial = new THREE.ShaderMaterial({
+const lineMaterial = (look, defines) => new THREE.ShaderMaterial({
+  defines,
   transparent: true, depthTest: false, depthWrite: false,
   uniforms: {
     ...shared,
-    color: { value: new THREE.Color().setHex(GRID.color, THREE.LinearSRGBColorSpace) },
-    front: { value: GRID.opacity }, back: { value: GRID.backOpacity },
+    color: { value: new THREE.Color().setHex(look.color, THREE.LinearSRGBColorSpace) },
+    front: { value: look.opacity }, back: { value: look.backOpacity },
   },
   vertexShader: `
-    attribute float reach; varying float a;
+    #ifdef FADE
+    attribute float reach;
+    #endif
+    varying float a;
     uniform float front, back; ${HORIZON}
     void main() {
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       gl_Position = projectionMatrix * mv;
-      a = mix(back, front, facing((modelMatrix * vec4(position, 1.0)).xyz, 0.0))
-        * (1.0 - smoothstep(0.4, 1.0, length(mv.xyz) / reach));
+      a = mix(back, front, facing((modelMatrix * vec4(position, 1.0)).xyz, 0.0));
+      #ifdef FADE
+      a *= 1.0 - smoothstep(0.4, 1.0, length(mv.xyz) / reach);
+      #endif
     }`,
   fragmentShader: `
     uniform vec3 color; varying float a;
     void main() { gl_FragColor = vec4(color, a); }`,
 });
+
+const gridMaterial = lineMaterial(GRID, { FADE: 1 });
 
 const nodes = new Map();
 let frame = 0;
@@ -248,6 +264,60 @@ function updateGrid() {
       if (n.mesh) { scene.remove(n.mesh); n.mesh.geometry.dispose(); }
       nodes.delete(id);
     }
+  }
+}
+
+// ============================================================ KUSTER
+// Två versioner, uppdelade i rutor om 20 grader: den detaljerade nära kameran, den grova annars.
+const coastTiles = new Map();
+let coastOn = store.get('coast') ?? true;
+
+async function loadCoast(kind) {
+  const res = await fetch(`/vendor/coast-${kind}.bin`);
+  if (!res.ok) return;
+  const buf = new Uint8Array(await res.arrayBuffer()); // formatet beskrivs i tools/README.md
+  let i = 0, x = 0, y = 0;
+  const num = () => { let v = 0, s = 0, b; do { b = buf[i++]; v |= (b & 127) << s; s += 7; } while (b & 128); return v >>> 0; };
+  const diff = () => { const v = num(); return v & 1 ? -((v + 1) / 2) : v / 2; };
+  const tiles = new Map();
+  while (i < buf.length) {
+    let prev = null, id = null;
+    for (let n = num(); n > 0; n--) {
+      x += diff(); y += diff();
+      const lo = x / 1000 * rad, la = y / 1000 * rad;
+      const p = [Math.cos(la) * Math.sin(lo) * R, Math.sin(la) * R, Math.cos(la) * Math.cos(lo) * R];
+      if (prev) {
+        if (!tiles.has(id)) tiles.set(id, []);
+        tiles.get(id).push(...prev, ...p);
+      }
+      prev = p;
+      id = Math.floor(x / 20000) + '/' + Math.floor(y / 20000);
+    }
+  }
+  const box = new THREE.Box3();
+  for (const [id, pos] of tiles) {
+    let t = coastTiles.get(id);
+    if (!t) {
+      box.setFromArray(pos);
+      coastTiles.set(id, t = { center: box.getCenter(V()), size: box.getSize(V()).length() / 2 });
+    }
+    // Relativt rutans mitt, annars räcker inte grafikkortets precision på nära håll.
+    const { x: cx, y: cy, z: cz } = t.center, local = new Float32Array(pos.length);
+    for (let j = 0; j < pos.length; j += 3) { local[j] = pos[j] - cx; local[j + 1] = pos[j + 1] - cy; local[j + 2] = pos[j + 2] - cz; }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(local, 3));
+    t[kind] = new THREE.LineSegments(geo, coastMaterial);
+    t[kind].position.copy(t.center);
+    scene.add(t[kind]);
+  }
+}
+const coastMaterial = lineMaterial(COAST);
+
+function updateCoast() {
+  for (const t of coastTiles.values()) {
+    const near = t.near && (!t.far || camera.position.distanceTo(t.center) - t.size < COAST.detail);
+    if (t.near) t.near.visible = coastOn && near;
+    if (t.far) t.far.visible = coastOn && !near;
   }
 }
 
@@ -677,6 +747,9 @@ $('width').oninput = e => setWidth(TRAIL.width * 2 ** e.target.value);
 $('volume').value = shared.volume.value;
 $('volume').oninput = e => store.set('volume', shared.volume.value = +e.target.value);
 
+$('coast').checked = coastOn;
+$('coast').onchange = e => { store.set('coast', coastOn = e.target.checked); e.target.blur(); };
+
 $('gps').onclick = () => {
   $('gps').blur();
   navigator.geolocation.getCurrentPosition(
@@ -783,6 +856,18 @@ function ride(next) {
   connect();
 }
 
+// ---------- kompass
+const POINTS = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
+let course = -1;
+function updateCompass() {
+  const { p, f } = camPose; // norr är +y
+  const deg = (Math.atan2(f.x * p.z - f.z * p.x, f.y) / rad + 360) % 360;
+  if (Math.abs(deg - course) < 0.2) return;
+  course = deg;
+  $('needle').setAttribute('transform', `rotate(${deg.toFixed(1)} 24 24)`);
+  $('course').textContent = `${Math.round(deg) % 360}° ${tr('compass.' + POINTS[Math.round(deg / 45) % 8])}`;
+}
+
 // ============================================================ LOOP
 const fmt = (n, d = 0) => n.toLocaleString(tr('lang.locale'), { minimumFractionDigits: d, maximumFractionDigits: d });
 let last = performance.now();
@@ -806,6 +891,8 @@ function loop(time) {
   }
   updateCamera(dt);
   updateGrid();
+  updateCoast();
+  updateCompass();
   for (const t of travellers.values()) updateTrail(t);
   renderer.render(scene, camera);
 
@@ -841,3 +928,4 @@ const saved = store.get('me');
 if (saved) setMe(addTraveller({ ...saved, on: false, k: null }));
 connect();
 requestAnimationFrame(loop);
+loadCoast('far').then(() => loadCoast('near')).catch(() => {}); // sist, så att inget annat väntar på kusten

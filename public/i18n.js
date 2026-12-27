@@ -10,6 +10,8 @@ export const TEXTS = {
     'stats.alt': 'Höjd över marken',
     'stats.km': 'Åkt sträcka',
     'stats.online': 'Inne just nu',
+    'stats.course': 'Din kurs, norr är uppåt',
+    'compass.n': 'N', 'compass.ne': 'NO', 'compass.e': 'O', 'compass.se': 'SO', 'compass.s': 'S', 'compass.sw': 'SV', 'compass.w': 'V', 'compass.nw': 'NV',
     'stats.connecting': 'ansluter …',
     'online': '{n} online',
 
@@ -30,6 +32,7 @@ export const TEXTS = {
 
     'set.width': 'spårets bredd',
     'set.volume': 'spårets tjocklek',
+    'set.coast': 'kustlinjer',
     'set.gps': 'starta från gps',
     'set.nogps': 'ingen gps',
 
@@ -39,7 +42,7 @@ export const TEXTS = {
 
     'info.close': 'Stäng',
     'info.title': 'En levande glob som vi delar på',
-    'info.intro': 'Sidan är jorden som grått trådnät mot svart, utan kartor eller etiketter. Alla som besöker den blir en gubbe som åker runt.',
+    'info.intro': 'Sidan är jorden som grått trådnät och kustlinjer mot svart, utan gränser eller etiketter. Alla som besöker den blir en gubbe som åker runt.',
     'info.start.h': 'Du börjar ungefär där du är',
     'info.start.p': 'Platsen kommer från din IP-adress, eller från gps om du vill. IP-adressen avgör också din färg, din riktning och exakt var du startar.',
     'info.move.h': 'Du är alltid på väg',
@@ -63,6 +66,8 @@ export const TEXTS = {
     'stats.alt': 'Height above ground',
     'stats.km': 'Distance travelled',
     'stats.online': 'Here right now',
+    'stats.course': 'Your course, north is up',
+    'compass.n': 'N', 'compass.ne': 'NE', 'compass.e': 'E', 'compass.se': 'SE', 'compass.s': 'S', 'compass.sw': 'SW', 'compass.w': 'W', 'compass.nw': 'NW',
     'stats.connecting': 'connecting …',
     'online': '{n} online',
 
@@ -83,6 +88,7 @@ export const TEXTS = {
 
     'set.width': 'trail width',
     'set.volume': 'trail thickness',
+    'set.coast': 'coastlines',
     'set.gps': 'start from GPS',
     'set.nogps': 'no GPS',
 
@@ -92,7 +98,7 @@ export const TEXTS = {
 
     'info.close': 'Close',
     'info.title': 'A shared, living globe',
-    'info.intro': 'This site is a grey wireframe Earth on a black background, with no maps or labels. Every visitor becomes a traveller on it.',
+    'info.intro': 'This site is the Earth as a grey wireframe with coastlines on black, with no borders or labels. Every visitor becomes a traveller on it.',
     'info.start.h': 'You start roughly where you are',
     'info.start.p': 'Your position comes from your IP address, or from GPS if you choose. Your IP also decides your colour, direction and exact starting point.',
     'info.move.h': 'You’re always moving',

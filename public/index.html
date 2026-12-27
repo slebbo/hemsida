@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#000000">
 <title>slebbo.se</title>
 <link rel="icon" href="data:,">
-<link rel="modulepreload" href="/vendor/three-0.188.min.js">
+<link rel="modulepreload" href="/vendor/three-0.188b.min.js">
 <style>
   :root { --me: #fff; --line: #333; --dim: #8c8c8c; --panel: #0c0c0cf2; }
   * { box-sizing: border-box; }
@@ -24,6 +24,12 @@
           top: calc(14px + env(safe-area-inset-top)); left: calc(16px + env(safe-area-inset-left)); }
   #info div { display: flex; align-items: center; gap: 8px; height: 24px; }
   #info svg { width: 16px; height: 16px; color: var(--dim); }
+
+  #info #compass { height: auto; margin: 8px 0 0 -2px; }
+  #info #compass svg { width: 44px; height: 44px; color: #444; stroke-width: 1.5; }
+  #compass .north { stroke: #ccc; stroke-width: 2; }
+  #needle { stroke: var(--me); }
+  #needle path:first-child { fill: var(--me); }
 
   #menus { position: fixed; z-index: 3; display: flex; gap: 8px;
            top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); }
@@ -48,6 +54,8 @@
   .panel p a { color: inherit; }
   .panel label { display: block; padding: 8px 10px; color: #bbb; }
   .panel input { display: block; width: 100%; height: 24px; margin: 4px 0 0; accent-color: var(--me); }
+  .panel .check { display: flex; align-items: center; justify-content: space-between; min-height: 40px; cursor: pointer; }
+  .panel .check input { width: 20px; height: 20px; margin: 0; }
   .dot { width: 12px; height: 12px; margin: 0 4px; border-radius: 50%; flex: none; }
 
   .langs { display: flex; gap: 4px; padding: 4px; }
@@ -83,6 +91,10 @@
   <div data-i18n-title="stats.alt"><svg data-icon="height"></svg><span id="alt"></span></div>
   <div data-i18n-title="stats.km"><svg data-icon="route"></svg><span id="km">–</span></div>
   <div data-i18n-title="stats.online"><svg data-icon="people"></svg><span id="online">–</span></div>
+  <div id="compass" data-i18n-title="stats.course">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><path class="north" d="M24 3v6"/><g id="needle"><path d="M24 10 29 28 24 25 19 28z"/><path class="tail" d="M24 29v9"/></g></svg>
+    <span id="course"></span>
+  </div>
 </div>
 
 <div id="menus">
@@ -102,6 +114,7 @@
 <div class="panel" id="setPanel" hidden>
   <label><span data-i18n="set.width"></span><input id="width" type="range" min="-2" max="2" step="0.05"></label>
   <label><span data-i18n="set.volume"></span><input id="volume" type="range" min="0.05" max="2" step="0.05"></label>
+  <label class="check"><span data-i18n="set.coast"></span><input id="coast" type="checkbox"></label>
   <button id="gps" hidden><svg data-icon="gps"></svg><span data-i18n="set.gps"></span></button>
   <hr>
   <div class="langs"></div>
