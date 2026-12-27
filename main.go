@@ -72,7 +72,8 @@ func main() {
 		os.Exit(0)
 	}()
 
-	addr := ":" + env("PORT", "8080")
+	// Bara lokalt som standard, nginx står framför.
+	addr := net.JoinHostPort(env("HOST", "127.0.0.1"), env("PORT", "8080"))
 	log.Println("kör på", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))
 }
