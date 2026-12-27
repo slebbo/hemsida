@@ -31,6 +31,7 @@ const (
 	maxKeys     = 5000 // brytpunkter per spår i minnet
 	maxPerIP    = 8    // samtidiga resenärer från samma IP
 	maxClients  = 2000
+	maxTokens   = 50   // gubbar per webbläsare, samma som i app.js
 	originLimit = 0.02 // rad (~130 km), så länge kan man byta start till GPS
 	jitterKm    = 20.0
 )
@@ -249,10 +250,18 @@ func (h *Hub) sameIP(hash string) (online, next int) {
 	return
 }
 
-func (h *Hub) join(token string, ip net.IP) (*client, []byte, error) {
-	// Känd token (från localStorage) fortsätter sitt spår, alla andra får ett nytt.
+// join släpper in en besökare. token är gubben som redan är igång i fliken (återanslutning).
+// tokens är webbläsarens alla gubbar, där den som hör till besökarens IP fortsätter.
+// Passar ingen skapas en ny.
+func (h *Hub) join(token string, tokens []string, ip net.IP) (*client, []byte, error) {
+	hash, seed := h.hashIP(ip)
 	h.mu.Lock()
 	t := h.byToken[token]
+	for _, tok := range tokens {
+		if o := h.byToken[tok]; t == nil && o != nil && o.IPHash == hash {
+			t = o
+		}
+	}
 	h.mu.Unlock()
 	var err error
 	if t == nil && token != "" {
@@ -260,11 +269,15 @@ func (h *Hub) join(token string, ip net.IP) (*client, []byte, error) {
 			return nil, nil, err
 		}
 	}
+	if t == nil && len(tokens) > 0 {
+		if t, err = h.store.byTokensAndIP(tokens, hash); err != nil {
+			return nil, nil, err
+		}
+	}
 	if t == nil {
 		// En i taget, så att två nya från samma IP inte får samma löpnummer.
 		h.joinMu.Lock()
 		defer h.joinMu.Unlock()
-		hash, seed := h.hashIP(ip)
 		online, n := h.sameIP(hash)
 		if online >= maxPerIP {
 			return nil, nil, errors.New("för många från samma IP")

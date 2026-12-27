@@ -361,7 +361,11 @@ function addTraveller(d) {
 }
 
 // ============================================================ SERVER
-let es = null, token = store.get('token'), live = false, retry = 0, lastTick = 0;
+// En webbläsare kan ha flera gubbar, en per IP den varit inne från. Servern väljer rätt när sidan
+// laddas. Därefter behåller fliken sin gubbe (token), även om IP:n byts mitt i.
+const MAX_TOKENS = 50;
+const myTokens = () => store.get('tokens') || [];
+let es = null, token = null, live = false, retry = 0, lastTick = 0;
 
 function setMe(t) {
   me = t;
@@ -371,10 +375,12 @@ function setMe(t) {
 function connect() {
   clearTimeout(retry);
   if (es || document.hidden) return;
-  es = new EventSource('/api/stream' + (token ? '?token=' + encodeURIComponent(token) : ''));
+  const query = token ? { token } : { tokens: myTokens().join(',') };
+  es = new EventSource('/api/stream?' + new URLSearchParams(query));
   es.addEventListener('hello', e => {
     const d = JSON.parse(e.data);
-    store.set('token', token = d.token);
+    token = d.token;
+    store.set('tokens', [token, ...myTokens().filter(x => x !== token)].slice(0, MAX_TOKENS));
     for (const id of [...travellers.keys()]) removeTraveller(id);
     for (const t of d.all) addTraveller(t);
     setMe(travellers.get(d.you));

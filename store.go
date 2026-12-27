@@ -124,6 +124,13 @@ func (s *Store) byToken(token string) (*Traveller, error) {
 	return first(s.load(`WHERE token = $1`, token))
 }
 
+func (s *Store) byTokensAndIP(tokens []string, hash string) (*Traveller, error) {
+	if s == nil {
+		return nil, nil
+	}
+	return first(s.load(`WHERE token = ANY($1) AND ip_hash = $2 ORDER BY seen DESC LIMIT 1`, pq.Array(tokens), hash))
+}
+
 // nextN ger nästa lediga löpnummer för en IP.
 func (s *Store) nextN(hash string) (n int, err error) {
 	err = s.db.QueryRow(`SELECT coalesce(max(n) + 1, 0) FROM travellers WHERE ip_hash = $1`, hash).Scan(&n)

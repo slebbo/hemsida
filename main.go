@@ -100,7 +100,15 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming stöds inte", http.StatusInternalServerError)
 		return
 	}
-	c, hello, err := h.join(r.URL.Query().Get("token"), clientIP(r))
+	q := r.URL.Query()
+	var tokens []string
+	if list := q.Get("tokens"); list != "" {
+		tokens = strings.Split(list, ",")
+		if len(tokens) > maxTokens {
+			tokens = tokens[:maxTokens]
+		}
+	}
+	c, hello, err := h.join(q.Get("token"), tokens, clientIP(r))
 	if err != nil {
 		log.Println("join:", err)
 		http.Error(w, "försök igen", http.StatusServiceUnavailable)
