@@ -12,6 +12,8 @@ go build && ./slebboapp
 Inget byggsteg för frontend. Inställningar i `.env`, se `.env.example`. Med `PUBLIC_DIR=./public` räcker `git pull` för
 att ändringar i `public/` ska synas. Tabellerna skapas automatiskt.
 
+slebbo.se kör på servern regnet via Forge: push till `main` bygger om och startar om programmet.
+
 nginx behöver skicka vidare besökarens IP, annars ser alla ut att vara samma besökare:
 
 ```nginx

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
+	"io"
 	"io/fs"
 	"log"
 	"math"
@@ -57,6 +60,10 @@ func main() {
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
+		if r.URL.Path == "/" {
+			serveIndex(w, files)
+			return
+		}
 		static.ServeHTTP(w, r)
 	})
 	http.HandleFunc("/api/stream", hub.handleStream)
@@ -76,6 +83,30 @@ func main() {
 	addr := net.JoinHostPort(env("HOST", "127.0.0.1"), env("PORT", "8080"))
 	log.Println("kör på", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))
+}
+
+// serveIndex länkar till app.js med innehållets hash i adressen, så att en ny version
+// syns direkt även om Cloudflare eller webbläsaren har cachat den gamla.
+func serveIndex(w http.ResponseWriter, files http.FileSystem) {
+	index, err := readFile(files, "/index.html")
+	app, err2 := readFile(files, "/app.js")
+	if err != nil || err2 != nil {
+		log.Println("index:", err, err2)
+		http.Error(w, "sidan saknas", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	link := fmt.Sprintf(`src="/app.js?v=%x"`, crc32.ChecksumIEEE(app))
+	w.Write(bytes.Replace(index, []byte(`src="/app.js"`), []byte(link), 1))
+}
+
+func readFile(files http.FileSystem, name string) ([]byte, error) {
+	f, err := files.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 // clientIP litar bara på proxy-headers när anslutningen kommer från en lokal proxy.
