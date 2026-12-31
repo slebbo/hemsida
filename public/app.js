@@ -41,7 +41,7 @@ const COAST = {
 
 // ============================================================ FYSIK (samma som hub.go)
 const R = 6371;
-const OMEGA = 2 * Math.PI / 86400, G = 9.81, CLIMB = 500, MAX_ALT = 51880;
+const OMEGA = 2 * Math.PI / 86400, G = 9.81, CLIMB = 500, MAX_ALT = 513880;
 const KAPPA = 15 * Math.PI / 180 / OMEGA; // 15 grader per sekund (path.go)
 const MIN_SEG = 0.05 * OMEGA;
 
@@ -815,7 +815,7 @@ function updateCamera(dt) {
 
   const height = Math.max(0.001, camera.position.length() - R), h = height / R;
   camera.near = Math.min(500, Math.max(0.002, Math.min(height, now.dist + now.lift) * 0.1));
-  camera.far = height + 2 * R + 200;
+  camera.far = height + 2 * R + 100 + MAX_ALT / 1000; // även spår högt ovanför andra sidan
   camera.updateProjectionMatrix();
   shared.camDir.value.copy(camera.position).normalize();
   shared.camHorizon.value = Math.atan(Math.sqrt(h * (2 + h)));

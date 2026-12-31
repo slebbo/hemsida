@@ -22,7 +22,7 @@ const (
 	omega     = 2 * math.Pi / 86400 // rad/s, ett varv per dygn (~463 m/s)
 	gravity   = 9.81                // m/s²
 	climb     = 500.0               // m/s när knappen hålls in
-	maxAlt    = 51880.0             // m
+	maxAlt    = 513880.0            // m
 	fallKey   = 2.0                 // s mellan brytpunkter i fritt fall (~5 m fel)
 	tickEvery = 100 * time.Millisecond
 
