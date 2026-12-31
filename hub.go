@@ -22,6 +22,7 @@ const (
 	omega     = 2 * math.Pi / 86400 // rad/s, ett varv per dygn (~463 m/s)
 	gravity   = 9.81                // m/s²
 	climb     = 500.0               // m/s när knappen hålls in
+	rocket    = 5000.0              // m/s, påskägget (se press i app.js)
 	maxAlt    = 513880.0            // m
 	fallKey   = 2.0                 // s mellan brytpunkter i fritt fall (~5 m fel)
 	tickEvery = 100 * time.Millisecond
@@ -46,17 +47,18 @@ type Traveller struct {
 	Th, Alt, V    float64
 	Seen          time.Time
 
-	keys        []Key
-	segs        []Seg
-	pending     []Key // ännu inte i databasen
-	pendingSegs []Seg
-	wipe        bool // radera det gamla spåret före nästa sparning
-	dirty       bool
-	up          bool
-	want        bool
-	seq         int64
-	fall        float64
-	conns       int
+	keys           []Key
+	segs           []Seg
+	pending        []Key // ännu inte i databasen
+	pendingSegs    []Seg
+	wipe           bool // radera det gamla spåret före nästa sparning
+	dirty          bool
+	up             bool
+	want           bool
+	burn, wantBurn bool // raket
+	seq            int64
+	fall           float64
+	conns          int
 }
 
 type client struct {
@@ -110,11 +112,14 @@ func (h *Hub) key(t *Traveller) {
 }
 
 func (h *Hub) step(t *Traveller, dt float64) {
-	if t.want != t.up {
+	if t.want != t.up || t.up && t.burn != t.wantBurn {
 		h.key(t)
-		t.up, t.V, t.fall = t.want, 0, 0
+		t.up, t.burn, t.V, t.fall = t.want, t.wantBurn, 0, 0
 		if t.up {
 			t.V = climb
+			if t.burn {
+				t.V = rocket
+			}
 		}
 		h.changed = true
 	}
@@ -122,7 +127,7 @@ func (h *Hub) step(t *Traveller, dt float64) {
 	t.dirty = true
 	if t.up {
 		if t.Alt < maxAlt {
-			t.Alt += climb * dt
+			t.Alt += t.V * dt
 			if t.Alt >= maxAlt {
 				t.Alt, t.V = maxAlt, 0
 				h.key(t)
@@ -363,7 +368,7 @@ func (h *Hub) leave(c *client) {
 	}
 	c.t.conns--
 	if c.t.conns == 0 {
-		c.t.want = false
+		c.t.want, c.t.wantBurn = false, false
 		h.steer(c.t, 0, c.t.Th)
 		h.broadcast(event("leave", map[string]interface{}{"id": c.t.ID, "th": c.t.Th, "alt": c.t.Alt}))
 	}
@@ -385,11 +390,11 @@ func (h *Hub) evict() {
 	}
 }
 
-func (h *Hub) setInput(token string, up bool, turn int, th float64, seq int64) {
+func (h *Hub) setInput(token string, up, burn bool, turn int, th float64, seq int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if t := h.byToken[token]; t != nil && t.conns > 0 && seq > t.seq {
-		t.want, t.seq = up, seq
+		t.want, t.wantBurn, t.seq = up, up && burn, seq
 		h.steer(t, turn, th)
 	}
 }

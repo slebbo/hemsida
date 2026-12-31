@@ -188,6 +188,7 @@ func (h *Hub) handleInput(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Token string
 		Up    bool
+		Burn  bool
 		Turn  int     // -1, 0, 1
 		Th    float64 // var klienten var när den svängde
 		Seq   int64   // tidsstämpel, så att omkastade anrop inte lämnar knappen intryckt
@@ -199,7 +200,7 @@ func (h *Hub) handleInput(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ogiltig sväng", http.StatusBadRequest)
 		return
 	}
-	h.setInput(b.Token, b.Up, b.Turn, b.Th, b.Seq)
+	h.setInput(b.Token, b.Up, b.Burn, b.Turn, b.Th, b.Seq)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -83,6 +83,9 @@
                  border-radius: 50%; border: 1px solid #555; background: #000a; color: #ccc; }
   #lift #up { width: 76px; height: 76px; }
   #lift svg { width: 26px; height: 26px; }
+  #lift .burn svg { width: 36px; height: 36px; animation: shake .09s infinite alternate; }
+  @keyframes shake { from { transform: translate(-1px, 1px); } to { transform: translate(1px, -1px); } }
+  @media (prefers-reduced-motion: reduce) { #lift .burn svg { animation: none; } }
   #lift .on { border-color: var(--me); color: var(--me); background: #1c1c1c; }
 </style>
 </head>

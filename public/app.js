@@ -41,14 +41,14 @@ const COAST = {
 
 // ============================================================ FYSIK (samma som hub.go)
 const R = 6371;
-const OMEGA = 2 * Math.PI / 86400, G = 9.81, CLIMB = 500, MAX_ALT = 513880;
+const OMEGA = 2 * Math.PI / 86400, G = 9.81, CLIMB = 500, ROCKET = 5000, MAX_ALT = 513880;
 const KAPPA = 15 * Math.PI / 180 / OMEGA; // 15 grader per sekund (path.go)
 const MIN_SEG = 0.05 * OMEGA;
 
 function step(t, dt) {
   t.th += OMEGA * dt;
   if (t.up) {
-    t.alt = Math.min(MAX_ALT, t.alt + CLIMB * dt);
+    t.alt = Math.min(MAX_ALT, t.alt + t.v * dt);
   } else if (t.alt > 0) {
     t.alt += t.v * dt - G * dt * dt / 2;
     t.v -= G * dt;
@@ -102,6 +102,7 @@ const ICONS = {
   gps: 'M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM12 2v5M12 17v5M2 12h5M17 12h5',
   info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 11v6M12 7.500v.01',
   close: 'm6 6 12 12M18 6 6 18',
+  rocket: 'M12 2c4 3.500 5 8 4 13H8C7 10 8 5.500 12 2zM8 12l-3 4v3l3.500-2M16 12l3 4v3l-3.500-2M12 18v4M9.500 18v2M14.500 18v2',
   up: 'm5 15 7-7 7 7', left: 'm15 5-7 7 7 7', right: 'm9 5 7 7-7 7',
 };
 function icon(name, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')) {
@@ -599,8 +600,9 @@ function connect() {
       t.dth = th - t.th;
       if (Math.abs(t.dth) > 0.0005) { t.th = th; t.dth = 0; }
       if (t === me && t.up !== !!up) continue; // servern har inte hört knappen än
-      t.up = !!up; t.v = v; t.dalt = alt - t.alt;
-      if (Math.abs(t.dalt) > 2000) { t.alt = alt; t.dalt = 0; }
+      if (t !== me || !up) t.v = v; // egen stigfart vet vi redan
+      t.up = !!up; t.dalt = alt - t.alt;
+      if (Math.abs(t.dalt) > 8000) { t.alt = alt; t.dalt = 0; }
     }
   });
   es.onerror = () => { disconnect(); retry = setTimeout(connect, 1500); };
@@ -639,19 +641,35 @@ const SCREEN_STEERING = true;
 const held = { up: false, left: false, right: false };
 let turn = 0, seq = 0;
 
+// Påskägg: tryck snabbt tio gånger och håll kvar, så tänds raketen.
+const TAPS = 10, TAP_GAP = 400; // ms mellan släpp och nästa tryck
+let taps = 0, released = 0, burn = false;
+function countTap() {
+  taps = performance.now() - released < TAP_GAP ? taps + 1 : 1;
+  setBurn(taps >= TAPS);
+}
+function setBurn(on) {
+  if (burn === on) return;
+  burn = on;
+  $('up').classList.toggle('burn', on);
+  $('up').replaceChildren(icon(on ? 'rocket' : 'up'));
+}
+
 function sendInput() {
   if (!token || !me) return;
   seq = Math.max(Date.now(), seq + 1);
   const last = me.segs[me.segs.length - 1];
   if (last.turn !== turn) guessSeg(me, turn, me.th);
-  post('/api/input', { up: held.up, turn, th: me.segs[me.segs.length - 1].th, seq }).catch(() => {});
+  post('/api/input', { up: held.up, burn, turn, th: me.segs[me.segs.length - 1].th, seq }).catch(() => {});
 }
 function press(what, on) {
   if (held[what] === on) return;
   held[what] = on;
   $(what).classList.toggle('on', on);
   if (what === 'up') {
-    if (me) { me.up = on; me.v = on ? CLIMB : 0; me.dalt = 0; }
+    if (on) countTap();
+    else { released = performance.now(); setBurn(false); }
+    if (me) { me.up = on; me.v = on ? (burn ? ROCKET : CLIMB) : 0; me.dalt = 0; }
   } else {
     const flip = SCREEN_STEERING && Math.cos(views[cam].yaw * rad) < -0.01 ? -1 : 1;
     // Håller man båda går det rakt fram.
